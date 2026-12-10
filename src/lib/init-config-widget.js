@@ -142,7 +142,6 @@ export function initConfigWidget(domElement, browserInterface) {
 					return showErrorMsg('Please provide the url');
 				} else {
 					browserInterface.getRemoteFile(url).then(result => {
-						showErrorMsg('got file', result);
 						addSubMenu(result, {name: submenuName, source: url, remote: true});
 						submenuField.value = '';
 						urlField.value = '';

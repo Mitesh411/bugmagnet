@@ -17,6 +17,17 @@ describe('ContextMenu', () => {
 		underTest = new ContextMenu(standardConfig, browserInterface, menuBuilder, processMenuObject);
 	});
 	describe('initial load', () => {
+		it('clears existing menus before building, so a service worker restart does not create duplicates', async () => {
+			browserInterface.getOptionsAsync.and.returnValue(Promise.resolve());
+			menuBuilder.removeAll.and.callFake(() => {
+				expect(menuBuilder.rootMenu).not.toHaveBeenCalled();
+				expect(browserInterface.getOptionsAsync).not.toHaveBeenCalled();
+				return Promise.resolve();
+			});
+			await underTest.init();
+			expect(menuBuilder.removeAll).toHaveBeenCalled();
+			expect(menuBuilder.rootMenu).toHaveBeenCalled();
+		});
 		it('sets up the basic menu when no local settings', async () => {
 			browserInterface.getOptionsAsync.and.returnValue(Promise.resolve());
 			await underTest.init();

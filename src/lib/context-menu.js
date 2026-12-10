@@ -82,7 +82,10 @@ export function ContextMenu(standardConfig, browserInterface, menuBuilder, proce
 			});
 		};
 	instance.init = function () {
-		return browserInterface.getOptionsAsync()
+		// Context menus persist across MV3 service worker restarts, so clear them first
+		// to avoid "duplicate id" errors when the worker wakes up and re-runs init.
+		return menuBuilder.removeAll()
+			.then(browserInterface.getOptionsAsync)
 			.then(rebuildMenu)
 			.then(wireStorageListener);
 	};
