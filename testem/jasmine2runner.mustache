@@ -4,8 +4,17 @@
   <title>Test'em</title>
   <script src="/jasmine/jasmine.js"></script>
   <script src="/jasmine/jasmine-html.js"></script>
-  <script src="/jasmine/boot0.js"></script>
-  <script src="/jasmine/boot1.js"></script>
+  <script src="/jasmine/boot.js"></script>
+  <script>
+    // Jasmine 7 no longer exposes getJasmineRequireObj as a global. Testem uses it to
+    // detect Jasmine 2+; without it Testem falls back to its Jasmine 1 adapter and the
+    // run never finishes. Testem's Jasmine 2 adapter only needs the global `jasmine`.
+    if (typeof window.getJasmineRequireObj !== 'function') {
+      window.getJasmineRequireObj = function () {
+        return window.jasmineRequire;
+      };
+    }
+  </script>
   <script src="/testem.js"></script>
 
 

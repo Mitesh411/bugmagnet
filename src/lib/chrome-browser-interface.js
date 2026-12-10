@@ -82,9 +82,9 @@ export function ChromeBrowserInterface(chrome) {
 	instance.copyToClipboard = function (text) {
 		// In Manifest V3, we need to use navigator.clipboard in a content script context
 		// Since this is called from background, we inject into the active tab
-		chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+		return chrome.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
 			if (tabs[0]) {
-				chrome.scripting.executeScript({
+				return chrome.scripting.executeScript({
 					target: { tabId: tabs[0].id },
 					func: (textToCopy) => {
 						const handler = function (e) {

@@ -5,11 +5,14 @@ const type_flag = '_type',
 		},
 		size: function (request) {
 			const size = parseInt(request.size, 10);
+			if (!request.template || typeof (request.template) !== 'string' || !(size > 0)) {
+				return false;
+			}
 			let value = request.template;
 			while (value.length < size) {
 				value += request.template;
 			}
-			return value.substring(0, request.size);
+			return value.substring(0, size);
 		}
 	};
 
