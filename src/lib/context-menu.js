@@ -1,8 +1,15 @@
 import { injectValueRequestHandler } from './inject-value-request-handler.js';
 import { pasteRequestHandler } from './paste-request-handler.js';
 import { copyRequestHandler } from './copy-request-handler.js';
+import { getRequestValue } from './get-request-value.js';
 
-export function ContextMenu(standardConfig, browserInterface, menuBuilder, processMenuObject, pasteSupported) {
+const modeNames = {
+	injectValue: 'inject',
+	paste: 'paste',
+	copy: 'copy'
+};
+
+export function ContextMenu(standardConfig, browserInterface, menuBuilder, processMenuObject, pasteSupported, sessionLog) {
 	let handlerType = 'injectValue';
 	const instance = this,
 		handlerMenus = {},
@@ -11,7 +18,20 @@ export function ContextMenu(standardConfig, browserInterface, menuBuilder, proce
 			paste: pasteRequestHandler,
 			copy: copyRequestHandler
 		},
-		onClick = function (tabId, itemMenuValue) {
+		recordInSessionLog = function (requestValue, clickInfo, mode, field) {
+			if (!sessionLog) {
+				return;
+			}
+			return sessionLog.record({
+				menu: clickInfo && clickInfo.title,
+				pageUrl: clickInfo && clickInfo.pageUrl,
+				frameUrl: clickInfo && clickInfo.frameUrl,
+				mode: modeNames[mode],
+				value: getRequestValue(requestValue),
+				field: mode === 'injectValue' ? field : null
+			}).catch((e) => console.warn('Bug Magnet could not update the session log', e));
+		},
+		onClick = function (tabId, itemMenuValue, clickInfo) {
 			const falsyButNotEmpty = function (v) {
 					return !v && typeof (v) !== 'string';
 				},
@@ -21,11 +41,13 @@ export function ContextMenu(standardConfig, browserInterface, menuBuilder, proce
 					}
 					return value;
 				},
-				requestValue = toValue(itemMenuValue);
+				requestValue = toValue(itemMenuValue),
+				mode = handlerType;
 			if (falsyButNotEmpty(requestValue)) {
 				return;
 			};
-			return handlers[handlerType](browserInterface, tabId, requestValue);
+			return Promise.resolve(handlers[mode](browserInterface, tabId, requestValue))
+				.then(result => recordInSessionLog(requestValue, clickInfo, mode, result));
 		},
 		turnOnPasting = function () {
 			return browserInterface.requestPermissions(['clipboardRead', 'clipboardWrite'])

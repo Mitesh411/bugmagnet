@@ -1,6 +1,7 @@
 export function ChromeMenuBuilder(chrome) {
 	let itemValues = {},
 		itemHandlers = {},
+		itemTitles = {},
 		menuIdCounter = 0;
 	const instance = this,
 		contexts = ['editable'],
@@ -22,6 +23,7 @@ export function ChromeMenuBuilder(chrome) {
 		chrome.contextMenus.create({id, 'title': title, 'parentId': parentMenu, 'contexts': contexts});
 		itemValues[id] = value;
 		itemHandlers[id] = clickHandler;
+		itemTitles[id] = title;
 		return id;
 	};
 	instance.choice  = function (title, parentMenu, clickHandler, value) {
@@ -33,13 +35,18 @@ export function ChromeMenuBuilder(chrome) {
 	instance.removeAll = function () {
 		itemValues = {};
 		itemHandlers = {};
+		itemTitles = {};
 		menuIdCounter = 0;
 		return new Promise(resolve => chrome.contextMenus.removeAll(resolve));
 	};
 	chrome.contextMenus.onClicked.addListener((info, tab) => {
 		const itemId = info && info.menuItemId;
 		if (itemHandlers[itemId]) {
-			itemHandlers[itemId](tab.id, itemValues[itemId]);
+			itemHandlers[itemId](tab && tab.id, itemValues[itemId], {
+				title: itemTitles[itemId],
+				pageUrl: info.pageUrl,
+				frameUrl: info.frameUrl
+			});
 		}
 	});
 	instance.selectChoice = function (menuId) {

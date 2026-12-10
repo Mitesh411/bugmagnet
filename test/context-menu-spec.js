@@ -189,6 +189,55 @@ describe('ContextMenu', () => {
 			await clickHandler(1, {a: 'b'});
 			expect(browserInterface.sendMessage).toHaveBeenCalledWith(1, {a: 'b'});
 		});
+	});
+	describe('session log', () => {
+		let clickHandler, sessionLog;
+		const clickInfo = {title: 'Welsh', pageUrl: 'https://example.com/form', frameUrl: 'https://example.com/form'},
+			field = {tag: 'input', type: 'text', name: 'city', id: '', label: 'City', inShadowDom: false};
+		beforeEach(async () => {
+			sessionLog = jasmine.createSpyObj('sessionLog', ['record']);
+			sessionLog.record.and.returnValue(Promise.resolve(true));
+			underTest = new ContextMenu(standardConfig, browserInterface, menuBuilder, processMenuObject, false, sessionLog);
+			browserInterface.getOptionsAsync.and.returnValue(Promise.resolve());
+			await underTest.init();
+			clickHandler = processMenuObject.calls.argsFor(0)[3];
+		});
+		it('records the value, page, menu item, mode and the field that received it', async () => {
+			browserInterface.sendMessage.and.returnValue(Promise.resolve(field));
+			await clickHandler(1, 'Llanfair', clickInfo);
+			expect(sessionLog.record).toHaveBeenCalledWith({
+				menu: 'Welsh',
+				pageUrl: 'https://example.com/form',
+				frameUrl: 'https://example.com/form',
+				mode: 'inject',
+				value: 'Llanfair',
+				field: field
+			});
+		});
+		it('records the generated value for size requests', async () => {
+			await clickHandler(1, {_type: 'size', size: '5', template: 'ab'}, clickInfo);
+			expect(sessionLog.record.calls.mostRecent().args[0].value).toBe('ababa');
+		});
+		it('records only after the value has been injected', async () => {
+			let resolveSend;
+			browserInterface.sendMessage.and.returnValue(new Promise(resolve => resolveSend = resolve));
+			const result = clickHandler(1, 'x', clickInfo);
+			await new Promise(resolve => setTimeout(resolve, 10));
+			expect(sessionLog.record).not.toHaveBeenCalled();
+			resolveSend(field);
+			await result;
+			expect(sessionLog.record).toHaveBeenCalled();
+		});
+		it('does not record when nothing was clicked', async () => {
+			await clickHandler(1, null, clickInfo);
+			expect(sessionLog.record).not.toHaveBeenCalled();
+		});
+		it('does not fail the click when the log cannot be written', async () => {
+			sessionLog.record.and.returnValue(Promise.reject(new Error('quota')));
+			spyOn(console, 'warn');
+			await expectAsync(clickHandler(1, 'x', clickInfo)).toBeResolved();
+			expect(console.warn).toHaveBeenCalled();
+		});
 
 
 	});
