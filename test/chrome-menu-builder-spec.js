@@ -59,13 +59,24 @@ describe('BugMagnet.ChromeMenuBuilder', () => {
 				result = underTest.menuItem('test me', 'root', onClick, 'some value');
 
 			clickHandler({menuItemId: result}, {id: 5});
-			expect(onClick).toHaveBeenCalledWith(5, 'some value');
+			expect(onClick).toHaveBeenCalledWith(5, 'some value', jasmine.any(Object));
+		});
+		it('passes the item title and page details to the click handler', () => {
+			const onClick = jasmine.createSpy('click'),
+				result = underTest.menuItem('test me', 'root', onClick, 'some value');
+
+			clickHandler({menuItemId: result, pageUrl: 'https://example.com/form', frameUrl: 'https://example.com/frame'}, {id: 5});
+			expect(onClick).toHaveBeenCalledWith(5, 'some value', {
+				title: 'test me',
+				pageUrl: 'https://example.com/form',
+				frameUrl: 'https://example.com/frame'
+			});
 		});
 		it('executes the click handler even without a value', () => {
 			const onClick = jasmine.createSpy('click'),
 				result = underTest.menuItem('test me', 'root', onClick);
 			clickHandler({menuItemId: result}, {id: 5});
-			expect(onClick).toHaveBeenCalledWith(5, undefined);
+			expect(onClick).toHaveBeenCalledWith(5, undefined, jasmine.any(Object));
 		});
 	});
 });

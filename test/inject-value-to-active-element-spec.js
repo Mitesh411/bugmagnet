@@ -88,6 +88,111 @@ describe('injectValueToAciveElement', () => {
 		injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'});
 		expect(insideInput.value).toBe('xyz');
 	});
+	describe('framework-controlled inputs', () => {
+		it('sets the value through the native setter, so a framework value tracker sees a change', () => {
+			const nativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+			let tracked = input.value;
+			// React redefines `value` on the instance and remembers the last value set through it
+			Object.defineProperty(input, 'value', {
+				configurable: true,
+				get() {
+					return nativeValue.get.call(this);
+				},
+				set(v) {
+					tracked = v;
+					nativeValue.set.call(this, v);
+				}
+			});
+			let valueAtInputEvent;
+			input.addEventListener('input', () => valueAtInputEvent = input.value);
+			input.focus();
+			injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'});
+			expect(input.value).toBe('xyz');
+			expect(valueAtInputEvent).toBe('xyz');
+			expect(tracked).toBe('old text');
+		});
+		it('dispatches a bubbling InputEvent carrying the value', () => {
+			let received;
+			testElements.addEventListener('input', e => received = e);
+			input.focus();
+			injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'});
+			expect(received instanceof InputEvent).toBe(true);
+			expect(received.target).toBe(input);
+			expect(received.data).toBe('xyz');
+		});
+		it('dispatches a bubbling change event', () => {
+			const spy = jasmine.createSpy('change');
+			testElements.addEventListener('change', spy);
+			input.focus();
+			injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'});
+			expect(spy).toHaveBeenCalled();
+		});
+		it('dispatches an input event on contenteditable elements', () => {
+			const spy = jasmine.createSpy('input');
+			contentEditable.addEventListener('input', spy);
+			contentEditable.focus();
+			injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'});
+			expect(contentEditable.innerText).toBe('xyz');
+			expect(spy).toHaveBeenCalled();
+		});
+	});
+	describe('shadow DOM', () => {
+		let host, shadowInput, shadowEditable;
+		beforeEach(() => {
+			host = document.createElement('div');
+			testElements.appendChild(host);
+			const root = host.attachShadow({mode: 'open'});
+			root.innerHTML = '<label for="inner">Inner name</label><input id="inner" name="inner-name" type="email"><div contenteditable="true">old</div>';
+			shadowInput = root.querySelector('input');
+			shadowEditable = root.querySelector('div');
+		});
+		it('sets the value of an input inside an open shadow root', () => {
+			shadowInput.focus();
+			injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'});
+			expect(shadowInput.value).toBe('xyz');
+		});
+		it('sets the value of an input inside nested shadow roots', () => {
+			const innerHost = document.createElement('span');
+			host.shadowRoot.appendChild(innerHost);
+			const innerRoot = innerHost.attachShadow({mode: 'open'});
+			innerRoot.innerHTML = '<textarea></textarea>';
+			const deepTextArea = innerRoot.querySelector('textarea');
+			deepTextArea.focus();
+			injectValueToActiveElement({'_type': 'literal', 'value': 'deep'});
+			expect(deepTextArea.value).toBe('deep');
+		});
+		it('sets contenteditable text inside a shadow root', () => {
+			shadowEditable.focus();
+			injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'});
+			expect(shadowEditable.innerText).toBe('xyz');
+		});
+		it('composes the input event so listeners outside the shadow root receive it', () => {
+			const spy = jasmine.createSpy('input');
+			testElements.addEventListener('input', spy);
+			shadowInput.focus();
+			injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'});
+			expect(spy).toHaveBeenCalled();
+		});
+		it('describes the field, noting that it is in a shadow root', () => {
+			shadowInput.focus();
+			expect(injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'})).toEqual({
+				tag: 'input', type: 'email', name: 'inner-name', id: 'inner', label: 'Inner name', inShadowDom: true
+			});
+		});
+	});
+	describe('field description', () => {
+		it('describes the field that received the value', () => {
+			input.setAttribute('name', 'city');
+			input.setAttribute('placeholder', 'Your city');
+			input.focus();
+			expect(injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'})).toEqual({
+				tag: 'input', type: 'text', name: 'city', id: '', label: 'Your city', inShadowDom: false
+			});
+		});
+		it('returns nothing when no editable element has focus', () => {
+			expect(injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'})).toBeUndefined();
+		});
+	});
 	describe('size generator', () => {
 		it('sets the field content to a text of specified size by multiplying the template', () => {
 			input.focus();

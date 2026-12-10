@@ -121,6 +121,20 @@
 			</form>
 		</div>
 	</div>
+	<div id="session-log">
+		<h3>Session log</h3>
+		<form action="#">
+			<div>
+				<label><input type="checkbox" role="session-log-enabled"> Record each value I use (time, page, field and value), stored only in this browser</label>
+			</div>
+			<p role="session-log-count"></p>
+			<div>
+				<button role="session-log-export-md">Export Markdown</button>
+				<button role="session-log-export-csv">Export CSV</button>
+				<button role="session-log-clear">Clear log</button>
+			</div>
+		</form>
+	</div>
 
   <script src="options.js"></script>
 </body>
