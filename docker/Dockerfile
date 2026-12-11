@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim
+FROM node:22.24.0-trixie-slim
 RUN apt-get update && \
     apt-get install -y firefox-esr chromium && \
     apt-get clean && \
