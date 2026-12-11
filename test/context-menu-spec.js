@@ -248,6 +248,30 @@ describe('ContextMenu', () => {
 			expect(browserInterface.requestPermissions).toHaveBeenCalledWith(['clipboardWrite']);
 			expect(browserInterface.saveMode).toHaveBeenCalledWith('copy');
 		});
+		it('serializes concurrent hydrate() and init() calls so createMenus never interleaves', async () => {
+			let resolveFirstOptions;
+			const order = [];
+			browserInterface.getOptionsAsync.and.callFake(() => {
+				if (!resolveFirstOptions) {
+					return new Promise(resolve => resolveFirstOptions = resolve);
+				}
+				return Promise.resolve({});
+			});
+			menuBuilder.setCreateMenus = jasmine.createSpy('setCreateMenus').and.callFake(v => order.push(`create:${v}`));
+			menuBuilder.resetState = jasmine.createSpy('resetState');
+			menuBuilder.removeAll.and.callFake(() => {
+				order.push('removeAll');
+				return Promise.resolve();
+			});
+			underTest = new ContextMenu(standardConfig, browserInterface, menuBuilder, processMenuObject, false);
+			const p1 = underTest.hydrate();
+			const p2 = underTest.init();
+			await new Promise(resolve => setTimeout(resolve, 10));
+			expect(menuBuilder.removeAll).not.toHaveBeenCalled();
+			resolveFirstOptions({});
+			await Promise.all([p1, p2]);
+			expect(order).toEqual(['create:false', 'create:true', 'removeAll']);
+		});
 	});
 	describe('session log', () => {
 		let clickHandler, sessionLog;
@@ -296,6 +320,19 @@ describe('ContextMenu', () => {
 			spyOn(console, 'warn');
 			await expectAsync(clickHandler(1, 'x', clickInfo)).toBeResolved();
 			expect(console.warn).toHaveBeenCalled();
+		});
+		it('resolves dynamic generators once so page injection and session log match exactly', async () => {
+			browserInterface.sendMessage.and.returnValue(Promise.resolve(field));
+			await clickHandler(1, { _type: 'uuid' }, clickInfo);
+			const sent = browserInterface.sendMessage.calls.mostRecent().args[1];
+			expect(sent._type).toBe('literal');
+			expect(sessionLog.record.calls.mostRecent().args[0].value).toBe(sent.value);
+		});
+		it('records exact fieldBoundary value returned from inject-value.js', async () => {
+			browserInterface.sendMessage.and.returnValue(Promise.resolve({ field: field, value: 'aaaaa' }));
+			await clickHandler(1, { _type: 'fieldBoundary', boundary: 'maxLength' }, clickInfo);
+			expect(sessionLog.record.calls.mostRecent().args[0].value).toBe('aaaaa');
+			expect(sessionLog.record.calls.mostRecent().args[0].field).toEqual(field);
 		});
 
 

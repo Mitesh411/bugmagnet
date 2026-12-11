@@ -1,33 +1,33 @@
-import { findDeepActiveElement, injectValueToActiveElement } from '../lib/inject-value-to-active-element.js';
-import { edgeCasesToCustomPack, extractFieldSchema } from '../lib/smart-field-edge-cases.js';
+import { applyTextToElement, findDeepActiveElement } from '../lib/dom-injection.js';
+import { edgeCasesToCustomPack, extractFieldSchema } from '../lib/field-schema.js';
 
-const PICKER_ID = 'bugmagnet-smart-edge-cases-host',
-	listener = function (request, sender, sendResponse) {
-		if (!request || !request.action) {
-			return;
-		}
-		if (request.action === 'extractSchema') {
-			lastTarget = findDeepActiveElement(document);
-			sendResponse(extractFieldSchema(lastTarget));
-		} else if (request.action === 'showPicker') {
-			chrome.runtime.onMessage.removeListener(listener);
-			renderPicker(request.schema, request.cases, request.source);
-			sendResponse({ shown: true });
-		}
-	};
-let lastTarget = null;
+const listener = function (request, sender, sendResponse) {
+	if (!request || !request.action) {
+		return;
+	}
+	if (request.action === 'extractSchema') {
+		lastTarget = findDeepActiveElement(document);
+		sendResponse(extractFieldSchema(lastTarget));
+	} else if (request.action === 'showPicker') {
+		chrome.runtime.onMessage.removeListener(listener);
+		renderPicker(request.schema, request.cases, request.source);
+		sendResponse({ shown: true });
+	}
+};
+let lastTarget = null,
+	activeHost = null;
 
 function removeExistingPicker() {
-	const existing = document.getElementById(PICKER_ID);
-	if (existing) {
-		existing.remove();
+	if (activeHost) {
+		activeHost.remove();
+		activeHost = null;
 	}
 }
 
 function renderPicker(schema, cases, source) {
 	removeExistingPicker();
 	const host = document.createElement('div'),
-		shadow = host.attachShadow({ mode: 'open' }),
+		shadow = host.attachShadow({ mode: 'closed' }),
 		panel = document.createElement('div'),
 		header = document.createElement('div'),
 		title = document.createElement('strong'),
@@ -38,7 +38,7 @@ function renderPicker(schema, cases, source) {
 		rect = lastTarget && typeof lastTarget.getBoundingClientRect === 'function'
 			? lastTarget.getBoundingClientRect()
 			: { bottom: 40, left: 20 };
-	host.id = PICKER_ID;
+	activeHost = host;
 	host.style.cssText = `position:fixed;top:${Math.min(Math.max(rect.bottom + 6, 12), window.innerHeight - 260)}px;left:${Math.min(Math.max(rect.left, 12), window.innerWidth - 340)}px;z-index:2147483647;`;
 	panel.style.cssText = 'width:320px;max-height:340px;overflow-y:auto;background:#111827;color:#f9fafb;border:1px solid #374151;border-radius:8px;padding:10px;font:12px/1.4 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.35);';
 	header.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;';
@@ -57,7 +57,7 @@ function renderPicker(schema, cases, source) {
 			if (lastTarget && typeof lastTarget.focus === 'function') {
 				lastTarget.focus();
 			}
-			injectValueToActiveElement({ _type: 'literal', value: item.value });
+			applyTextToElement(lastTarget || findDeepActiveElement(document), item.value);
 			removeExistingPicker();
 		});
 		list.appendChild(btn);
@@ -67,15 +67,25 @@ function renderPicker(schema, cases, source) {
 	saveBtn.style.cssText = 'background:#2563eb;color:#fff;border:none;border-radius:5px;padding:5px 10px;cursor:pointer;font-size:11px;';
 	saveBtn.addEventListener('click', () => {
 		const packName = `Smart: ${(schema && (schema.label || schema.name || schema.id || schema.type)) || 'Field'}`;
+		saveBtn.disabled = true;
+		saveBtn.textContent = 'Saving...';
 		if (chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
 			chrome.runtime.sendMessage({
 				action: 'saveCustomPack',
 				name: packName,
 				config: edgeCasesToCustomPack(schema, cases)
+			}, (res) => {
+				if (res && res.ok) {
+					saveBtn.textContent = 'Saved!';
+				} else {
+					saveBtn.textContent = 'Save failed';
+					saveBtn.disabled = false;
+				}
 			});
+		} else {
+			saveBtn.textContent = 'Save failed';
+			saveBtn.disabled = false;
 		}
-		saveBtn.textContent = 'Saved!';
-		saveBtn.disabled = true;
 	});
 	footer.appendChild(saveBtn);
 	panel.appendChild(header);

@@ -1,6 +1,8 @@
-import { loadAiConfig } from './ai-provider.js';
+import { isLoopbackUrl, loadAiConfig } from './ai-provider.js';
 
-export const OPERATIONAL_MODE_KEY = 'operationalMode';
+export const OPERATIONAL_MODE_KEY = 'operationalMode',
+	REMOTE_FETCH_TIMEOUT_MS = 15000,
+	MAX_REMOTE_CONFIG_BYTES = 262144;
 
 function storageCall(area, method, arg) {
 	return new Promise((resolve, reject) => {
@@ -83,7 +85,8 @@ export function ChromeBrowserInterface(chrome) {
 			.catch(() => null);
 	};
 	instance.getAiConfigAsync = function () {
-		return loadAiConfig(hasLocal ? chrome.storage.local : null);
+		const sessionArea = (chrome.storage && chrome.storage.session) || null;
+		return loadAiConfig(hasLocal ? chrome.storage.local : null, sessionArea);
 	};
 	instance.openSettings = function () {
 		if (chrome.runtime.openOptionsPage) {
@@ -102,13 +105,43 @@ export function ChromeBrowserInterface(chrome) {
 			}
 		});
 	};
-	instance.getRemoteFile = function (url) {
-		return fetch(url, {mode: 'cors'}).then((response) => {
-			if (response.ok) {
-				return response.text();
+	instance.getRemoteFile = function (url, limits) {
+		const opts = limits || {},
+			timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : REMOTE_FETCH_TIMEOUT_MS,
+			maxBytes = Number(opts.maxBytes) > 0 ? Number(opts.maxBytes) : MAX_REMOTE_CONFIG_BYTES,
+			doFetch = opts.fetchImpl || fetch;
+		if (typeof url !== 'string' || (!/^https:\/\//i.test(url.trim()) && !isLoopbackUrl(url))) {
+			return Promise.reject(new Error('Remote URL must use https:// (or http://localhost)'));
+		}
+		{
+			const controller = typeof AbortController === 'function' ? new AbortController() : null,
+				timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null,
+				fetchOpts = { mode: 'cors' };
+			if (controller) {
+				fetchOpts.signal = controller.signal;
 			}
-			throw new Error('Network error reading the remote URL');
-		});
+			return Promise.resolve(doFetch(url, fetchOpts)).then((response) => {
+				if (!response.ok) {
+					throw new Error('Network error reading the remote URL');
+				}
+				const contentLength = response.headers && typeof response.headers.get === 'function'
+					? Number(response.headers.get('content-length'))
+					: NaN;
+				if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+					throw new Error(`Remote configuration exceeds ${maxBytes} byte limit`);
+				}
+				return response.text();
+			}).then((text) => {
+				if (text.length > maxBytes) {
+					throw new Error(`Remote configuration exceeds ${maxBytes} byte limit`);
+				}
+				return text;
+			}).finally(() => {
+				if (timer) {
+					clearTimeout(timer);
+				}
+			});
+		}
 	};
 	instance.closeWindow = function () {
 		window.close();
@@ -201,7 +234,7 @@ export function ChromeBrowserInterface(chrome) {
 				target: { tabId: resolvedTabId },
 				func: (message) => {
 					const host = document.createElement('div'),
-						shadow = host.attachShadow({ mode: 'open' }),
+						shadow = host.attachShadow({ mode: 'closed' }),
 						toast = document.createElement('div');
 					host.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:2147483647;pointer-events:none;';
 					toast.setAttribute('role', 'status');

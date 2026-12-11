@@ -1,4 +1,4 @@
-import { findDeepActiveElement, injectValueToActiveElement } from '../lib/inject-value-to-active-element.js';
+import { applyTextToElement, findDeepActiveElement } from '../lib/dom-injection.js';
 
 const legacyPaste = function () {
 		if (typeof document.execCommand === 'function') {
@@ -11,16 +11,18 @@ const legacyPaste = function () {
 			return false;
 		}
 		{
-			const dataTransfer = new view.DataTransfer(),
-				event = new view.ClipboardEvent('paste', {
+			const dataTransfer = new view.DataTransfer();
+			dataTransfer.setData('text/plain', text);
+			{
+				const event = new view.ClipboardEvent('paste', {
 					bubbles: true,
 					composed: true,
 					cancelable: true,
 					clipboardData: dataTransfer
 				});
-			dataTransfer.setData('text/plain', text);
-			element.dispatchEvent(event);
-			return event.defaultPrevented;
+				element.dispatchEvent(event);
+				return event.defaultPrevented;
+			}
 		}
 	};
 
@@ -31,7 +33,7 @@ if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
 			return;
 		}
 		if (!dispatchPasteEvent(active, text)) {
-			injectValueToActiveElement({ _type: 'literal', value: text });
+			applyTextToElement(active, text);
 		}
 	}).catch(legacyPaste);
 } else {

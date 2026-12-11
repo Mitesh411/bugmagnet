@@ -1,54 +1,10 @@
 import { getRequestValue } from './get-request-value.js';
 import { requestAiJson } from './ai-provider.js';
+import { edgeCasesToCustomPack, extractFieldSchema } from './field-schema.js';
+
+export { edgeCasesToCustomPack, extractFieldSchema };
 
 const VALID_CATEGORIES = ['Valid Edge', 'Boundary', 'Format Invalid', 'Adversarial'];
-
-function parseNum(el, attr) {
-	if (!el || !el.hasAttribute || !el.hasAttribute(attr)) {
-		return null;
-	}
-	const n = Number(el.getAttribute(attr));
-	return Number.isFinite(n) ? n : null;
-}
-
-function getDescribedByText(element) {
-	const ids = (element.getAttribute('aria-describedby') || '').trim(),
-		root = element.getRootNode && element.getRootNode();
-	if (!ids || !root || typeof root.getElementById !== 'function') {
-		return '';
-	}
-	return ids.split(/\s+/).map((id) => {
-		const node = root.getElementById(id);
-		return node ? node.textContent.trim() : '';
-	}).filter(Boolean).join(' ');
-}
-
-// Extracts ONLY structural schema metadata — never reads element.value (zero PII capture).
-export function extractFieldSchema(element) {
-	if (!element || !element.tagName) {
-		return null;
-	}
-	const label = (element.labels && element.labels.length)
-		? element.labels[0].textContent.trim()
-		: (element.getAttribute('aria-label') || element.getAttribute('placeholder') || '');
-	return {
-		tag: element.tagName.toLowerCase(),
-		type: (element.getAttribute('type') || '').toLowerCase(),
-		name: element.getAttribute('name') || '',
-		id: element.id || '',
-		label: label,
-		placeholder: element.getAttribute('placeholder') || '',
-		describedByText: getDescribedByText(element),
-		pattern: element.getAttribute('pattern') || '',
-		min: parseNum(element, 'min'),
-		max: parseNum(element, 'max'),
-		step: parseNum(element, 'step'),
-		minLength: parseNum(element, 'minlength'),
-		maxLength: parseNum(element, 'maxlength'),
-		required: element.hasAttribute('required'),
-		autocomplete: element.getAttribute('autocomplete') || ''
-	};
-}
 
 function inferSemanticKind(schema) {
 	const type = (schema.type || '').toLowerCase(),
@@ -197,16 +153,4 @@ export function generateFieldEdgeCases(schema, aiConfig, fetchImpl) {
 		)).slice(0, 8);
 		return valid.length ? { source: aiConfig.provider, cases: valid } : { source: 'deterministic', cases: fallback };
 	}).catch(() => ({ source: 'deterministic', cases: fallback }));
-}
-
-export function edgeCasesToCustomPack(schema, cases) {
-	const grouped = {};
-	(cases || []).forEach((item) => {
-		const cat = item.category || 'Edge Cases';
-		if (!grouped[cat]) {
-			grouped[cat] = {};
-		}
-		grouped[cat][item.label] = item.value;
-	});
-	return grouped;
 }

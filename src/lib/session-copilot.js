@@ -89,14 +89,14 @@ export function analyzeCoverageGaps(entries) {
 	}
 }
 
-export function runCoverageGapCoach(entries, aiConfig, fetchImpl) {
+export function runCoverageGapCoach(entries, aiConfig, fetchImpl, confirmSend) {
 	const analysis = analyzeCoverageGaps(entries),
 		systemPrompt = 'You are a Senior QA Exploratory Testing Coach. Given a field-by-field heuristic coverage summary, provide 3-5 concise, high-signal follow-up edge cases in Markdown bullet points.',
 		userPrompt = analysis.summaryMarkdown;
 	if (!aiConfig || !aiConfig.provider || aiConfig.provider === 'none' || !analysis.fields.length) {
 		return Promise.resolve({ source: 'deterministic', analysis, markdown: analysis.summaryMarkdown });
 	}
-	return requestAiText(aiConfig, systemPrompt, userPrompt, fetchImpl)
+	return requestAiText(aiConfig, systemPrompt, userPrompt, fetchImpl, confirmSend)
 		.then(aiNotes => ({
 			source: aiConfig.provider,
 			analysis,
@@ -105,7 +105,7 @@ export function runCoverageGapCoach(entries, aiConfig, fetchImpl) {
 		.catch(() => ({ source: 'deterministic', analysis, markdown: analysis.summaryMarkdown }));
 }
 
-export function draftBugReportWithCopilot(entries, observation, aiConfig, generatedAt, fetchImpl) {
+export function draftBugReportWithCopilot(entries, observation, aiConfig, generatedAt, fetchImpl, confirmSend) {
 	let report = sessionLogToBugReport(entries || [], generatedAt);
 	if (typeof observation === 'string' && observation.trim()) {
 		report = report.replace(
@@ -118,7 +118,7 @@ export function draftBugReportWithCopilot(entries, observation, aiConfig, genera
 	}
 	const systemPrompt = 'You are a Senior QA Engineer. Refine the following exploratory session log into a crisp, engineering-ready Markdown bug report with Title, Summary, Environment, Steps to Reproduce, Expected Result, and Actual Result. Preserve exact test inputs.',
 		userPrompt = report;
-	return requestAiText(aiConfig, systemPrompt, userPrompt, fetchImpl)
+	return requestAiText(aiConfig, systemPrompt, userPrompt, fetchImpl, confirmSend)
 		.then(refined => ({ source: aiConfig.provider, markdown: refined }))
 		.catch(() => ({ source: 'deterministic', markdown: report }));
 }
@@ -148,7 +148,7 @@ function buildRefinedPlaywright(entries, generatedAt) {
 	return out.join('\n');
 }
 
-export function refineAutomatedTestWithCopilot(entries, framework, aiConfig, generatedAt, fetchImpl) {
+export function refineAutomatedTestWithCopilot(entries, framework, aiConfig, generatedAt, fetchImpl, confirmSend) {
 	const target = framework === 'cypress' ? 'cypress' : 'playwright',
 		deterministic = target === 'cypress'
 			? sessionLogToCypress(entries || [], generatedAt)
@@ -158,7 +158,7 @@ export function refineAutomatedTestWithCopilot(entries, framework, aiConfig, gen
 	if (!aiConfig || !aiConfig.provider || aiConfig.provider === 'none' || !(entries && entries.length)) {
 		return Promise.resolve({ source: 'deterministic', code: deterministic });
 	}
-	return requestAiText(aiConfig, systemPrompt, userPrompt, fetchImpl)
+	return requestAiText(aiConfig, systemPrompt, userPrompt, fetchImpl, confirmSend)
 		.then(refined => ({ source: aiConfig.provider, code: refined }))
 		.catch(() => ({ source: 'deterministic', code: deterministic }));
 }

@@ -290,7 +290,7 @@ describe('initConfigWidget', () => {
 			};
 			it('shows an error message in the status field if the submenu name is empty', () => {
 				submenuName.value = '\t';
-				tryLoadingUrl('http://a/b.json');
+				tryLoadingUrl('https://a/b.json');
 				expect(browserInterface.getRemoteFile).not.toHaveBeenCalled();
 				expect(statusMessage.innerHTML).toEqual('Please provide submenu name!');
 				expect(browserInterface.saveOptions).not.toHaveBeenCalled();
@@ -299,12 +299,12 @@ describe('initConfigWidget', () => {
 				submenuName.value = 'abc';
 				let callbackExecuted = false;
 				browserInterface.getRemoteFile.and.callFake((url) => {
-					expect(url).toEqual('http://a/b.json');
+					expect(url).toEqual('https://a/b.json');
 					expect(statusMessage.innerHTML).toEqual('');
 					callbackExecuted = true;
 					return new Promise(() => false);
 				});
-				tryLoadingUrl('http://a/b.json');
+				tryLoadingUrl('https://a/b.json');
 				await new Promise(resolve => setTimeout(resolve, 10));
 				expect(callbackExecuted).toBe(true);
 			});
@@ -315,22 +315,28 @@ describe('initConfigWidget', () => {
 				browserInterface.saveOptions.and.callFake(options => {
 					expect(configList.children.length).toEqual(2);
 					expect(configList.children.item(1).querySelector('[role="name"]').innerHTML).toEqual('abc');
-					expect(configList.children.item(1).querySelector('[role="source"]').innerHTML).toEqual('<a href="http://a/b.json" target="_blank" rel="noopener noreferrer">b.json</a>');
+					expect(configList.children.item(1).querySelector('[role="source"]').innerHTML).toEqual('<a href="https://a/b.json" target="_blank" rel="noopener noreferrer">b.json</a>');
 					expect(options.additionalMenus).toEqual([
 						{name: 'first', source: 'fi.json'},
-						{name: 'abc', remote: true, source: 'http://a/b.json', config: {a: 'b'}}
+						{name: 'abc', remote: true, source: 'https://a/b.json', config: {a: 'b'}}
 					]);
 					callbackExecuted = true;
 				});
-				tryLoadingUrl('http://a/b.json');
+				tryLoadingUrl('https://a/b.json');
 				await new Promise(resolve => setTimeout(resolve, 50));
 				expect(callbackExecuted).toBe(true);
 			});
-			it('rejects non-http/https remote URLs', () => {
+			it('rejects non-https remote URLs (including javascript: and remote http://) while allowing http://localhost', () => {
 				submenuName.value = 'abc';
 				tryLoadingUrl('javascript:alert(1)');
 				expect(browserInterface.getRemoteFile).not.toHaveBeenCalled();
-				expect(statusMessage.innerHTML).toEqual('URL must start with http:// or https://');
+				expect(statusMessage.innerHTML).toEqual('Remote URL must use https:// (or http://localhost)');
+				tryLoadingUrl('http://remote.example/b.json');
+				expect(browserInterface.getRemoteFile).not.toHaveBeenCalled();
+				expect(statusMessage.innerHTML).toEqual('Remote URL must use https:// (or http://localhost)');
+				browserInterface.getRemoteFile.and.returnValue(new Promise(() => false));
+				tryLoadingUrl('http://localhost:8080/b.json');
+				expect(browserInterface.getRemoteFile).toHaveBeenCalledWith('http://localhost:8080/b.json');
 			});
 			it('surfaces storage errors when saveOptions rejects', async () => {
 				submenuName.value = 'abc';

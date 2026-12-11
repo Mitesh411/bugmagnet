@@ -1,3 +1,6 @@
+import { isLoopbackUrl } from './ai-provider.js';
+import { validateMenuConfig } from './validate-menu-config.js';
+
 export function initConfigWidget(domElement, browserInterface, standardCategories) {
 	let template,
 		list,
@@ -14,11 +17,11 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 				statusElement.textContent = '';
 			}, 1500);
 		},
-		isSafeHttpUrl = function (url) {
-			return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+		isSafeRemoteUrl = function (url) {
+			return typeof url === 'string' && (/^https:\/\//i.test(url.trim()) || isLoopbackUrl(url));
 		},
 		addLink = function (parentElement, url) {
-			if (!isSafeHttpUrl(url)) {
+			if (!isSafeRemoteUrl(url)) {
 				parentElement.textContent = url || '';
 				return;
 			}
@@ -85,15 +88,15 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 					}
 
 					if (refreshButton) {
-						if (configItem.remote && isSafeHttpUrl(configItem.source)) {
+						if (configItem.remote && isSafeRemoteUrl(configItem.source)) {
 							refreshButton.style.display = '';
 							refreshButton.addEventListener('click', () => {
 								browserInterface.getRemoteFile(configItem.source).then((result) => {
-									const parsed = JSON.parse(result);
-									if (!parsed || typeof parsed !== 'object') {
-										throw new Error('Configuration must be a JSON object or array');
+									const checked = validateMenuConfig(JSON.parse(result));
+									if (!checked.valid) {
+										throw new Error(checked.error);
 									}
-									additionalMenus[index] = Object.assign({}, configItem, { config: parsed });
+									additionalMenus[index] = Object.assign({}, configItem, { config: checked.sanitized });
 									rebuildMenu();
 									return saveOptions();
 								}).catch(showErrorMsg);
@@ -126,11 +129,11 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 			domElement.querySelector('[role=file-loader]').style.display = 'none';
 		},
 		addSubMenu = function (textContent, props) {
-			const parsed = JSON.parse(textContent);
-			if (!parsed || typeof parsed !== 'object') {
-				throw new Error('Configuration must be a JSON object or array');
+			const checked = validateMenuConfig(JSON.parse(textContent));
+			if (!checked.valid) {
+				throw new Error(checked.error);
 			}
-			additionalMenus.push(Object.assign({}, props, {config: parsed}));
+			additionalMenus.push(Object.assign({}, props, {config: checked.sanitized}));
 			showMainScreen();
 			rebuildMenu();
 			return saveOptions();
@@ -223,8 +226,8 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 					submenuField.value = '';
 				} else if (!url) {
 					return showErrorMsg('Please provide the url');
-				} else if (!isSafeHttpUrl(url)) {
-					return showErrorMsg('URL must start with http:// or https://');
+				} else if (!isSafeRemoteUrl(url)) {
+					return showErrorMsg('Remote URL must use https:// (or http://localhost)');
 				} else {
 					browserInterface.getRemoteFile(url).then(result => {
 						addSubMenu(result, {name: submenuName, source: url, remote: true});
