@@ -1,4 +1,13 @@
-import { SessionLog, sessionLogToCsv, sessionLogToMarkdown, MAX_ENTRIES, MAX_VALUE_LENGTH } from '../src/lib/session-log.js';
+import {
+	SessionLog,
+	sessionLogToBugReport,
+	sessionLogToCsv,
+	sessionLogToCypress,
+	sessionLogToMarkdown,
+	sessionLogToPlaywright,
+	MAX_ENTRIES,
+	MAX_VALUE_LENGTH
+} from '../src/lib/session-log.js';
 import { initSessionLogWidget } from '../src/lib/init-session-log-widget.js';
 
 const fakeStorageArea = function () {
@@ -84,6 +93,14 @@ describe('SessionLog', () => {
 		await underTest.record(details);
 		await underTest.clear();
 		expect(await underTest.getEntries()).toEqual([]);
+	});
+	it('updates and clears optional step notes', async () => {
+		await underTest.setEnabled(true);
+		await underTest.record(details);
+		await underTest.setNote(0, 'Triggered 500 error');
+		expect((await underTest.getEntries())[0].note).toBe('Triggered 500 error');
+		await underTest.setNote(0, '   ');
+		expect((await underTest.getEntries())[0].note).toBeUndefined();
 	});
 });
 
@@ -171,5 +188,133 @@ describe('initSessionLogWidget', () => {
 		expect(await sessionLog.getEntries()).toEqual([]);
 		expect(button('session-log-count').textContent).toBe('0 values recorded.');
 		expect(button('session-log-export-md').disabled).toBe(true);
+	});
+});
+
+describe('sessionLogToBugReport', () => {
+	const entry = {
+		time: '2027-01-15T10:30:00.000Z',
+		pageUrl: 'https://example.com/signup',
+		frameUrl: '',
+		menu: 'SSTI (Jinja2/Twig)',
+		mode: 'inject',
+		value: '{{7*7}}',
+		valueLength: 7,
+		note: 'Returned 49 in toast',
+		field: {
+			tag: 'input', type: 'text', name: 'username', id: 'user',
+			label: 'Username', selector: '#user', valid: false, validationMessage: 'Please match the requested format.'
+		}
+	};
+	it('formats a Markdown bug report with steps, selector, validation state and note', () => {
+		const report = sessionLogToBugReport([entry], fixedTime());
+		expect(report).toContain('## Bug Report (Bug Magnet Exploratory Session)');
+		expect(report).toContain('https://example.com/signup');
+		expect(report).toContain('1. On `https://example.com/signup`, inject **SSTI (Jinja2/Twig)**');
+		expect(report).toContain('(selector: `#user`)');
+		expect(report).toContain('[validation: invalid (Please match the requested format.)]');
+		expect(report).toContain('Note: Returned 49 in toast');
+		expect(report).toContain('### Expected Result');
+		expect(report).toContain('### Actual Result');
+	});
+});
+
+describe('sessionLogToPlaywright', () => {
+	it('generates Playwright steps using testId, label, placeholder, and selector priority', () => {
+		const code = sessionLogToPlaywright([
+			{
+				pageUrl: 'https://example.com/form',
+				menu: 'SQL Injection',
+				mode: 'inject',
+				value: "Robert'); DROP TABLE Students;--",
+				note: 'Check API response',
+				field: { tag: 'input', testId: 'name-field', label: 'Name', selector: '[data-testid="name-field"]', valid: true }
+			},
+			{
+				pageUrl: 'https://example.com/form',
+				menu: 'Valid email',
+				mode: 'inject',
+				value: 'email@domain.com',
+				field: { tag: 'input', label: 'Email address', selector: '#email' }
+			},
+			{
+				pageUrl: 'https://example.com/form',
+				menu: 'Copy item',
+				mode: 'copy',
+				value: 'copied-val',
+				field: null
+			}
+		], fixedTime());
+		expect(code).toContain("import { test, expect } from '@playwright/test';");
+		expect(code).toContain('await page.goto("https://example.com/form");');
+		expect(code).toContain('await page.getByTestId("name-field").fill("Robert\'); DROP TABLE Students;--");');
+		expect(code).toContain('// Note: Check API response');
+		expect(code).toContain('await page.getByLabel("Email address").fill("email@domain.com");');
+		expect(code).toContain('Target field not captured (copy mode)');
+	});
+});
+
+describe('sessionLogToCypress', () => {
+	it('generates Cypress steps with parseSpecialCharSequences disabled for special payloads', () => {
+		const code = sessionLogToCypress([
+			{
+				pageUrl: 'https://example.com/form',
+				menu: 'SSTI (Jinja2/Twig)',
+				mode: 'inject',
+				value: '{{7*7}}',
+				field: { tag: 'input', selector: '#bio' }
+			}
+		], fixedTime());
+		expect(code).toContain("describe('Bug Magnet exploratory session'");
+		expect(code).toContain('cy.visit("https://example.com/form");');
+		expect(code).toContain('cy.get("#bio").clear().type("{{7*7}}", { parseSpecialCharSequences: false });');
+	});
+});
+
+describe('initSessionLogWidget extended exports', () => {
+	let container, storage, sessionLog, download, copyText;
+	beforeEach(async () => {
+		container = document.createElement('div');
+		container.innerHTML = '<form><input type="checkbox" role="session-log-enabled"><p role="session-log-count"></p>' +
+			'<p role="session-log-status"></p>' +
+			'<button role="session-log-copy-bug-report">bug</button>' +
+			'<button role="session-log-export-playwright">pw</button>' +
+			'<button role="session-log-export-cypress">cy</button>' +
+			'<button role="session-log-export-md">md</button><button role="session-log-export-csv">csv</button><button role="session-log-clear">clear</button>' +
+			'<div role="session-log-entries"></div></form>';
+		document.body.appendChild(container);
+		storage = fakeStorageArea();
+		sessionLog = new SessionLog(storage, fixedTime);
+		await sessionLog.setEnabled(true);
+		await sessionLog.record({
+			menu: 'SSTI', pageUrl: 'https://example.com', mode: 'inject', value: '{{7*7}}',
+			field: { tag: 'input', label: 'Bio', selector: '#bio' }
+		});
+		download = jasmine.createSpy('download');
+		copyText = jasmine.createSpy('copyText').and.returnValue(Promise.resolve());
+		await initSessionLogWidget(container, sessionLog, download, fixedTime, copyText);
+	});
+	afterEach(() => container.remove());
+	const button = role => container.querySelector(`[role=${role}]`);
+	const settle = () => new Promise(resolve => setTimeout(resolve, 10));
+	it('copies bug report to clipboard and updates status', async () => {
+		button('session-log-copy-bug-report').click();
+		await settle();
+		expect(copyText).toHaveBeenCalledWith(jasmine.stringContaining('## Bug Report (Bug Magnet Exploratory Session)'));
+		expect(button('session-log-status').textContent).toBe('Bug report copied to clipboard.');
+	});
+	it('exports Playwright and Cypress snippets', async () => {
+		button('session-log-export-playwright').click();
+		button('session-log-export-cypress').click();
+		await settle();
+		expect(download).toHaveBeenCalledWith('bugmagnet-session-2027-01-15T10-30-00-000Z.spec.js', 'text/javascript', jasmine.stringContaining('page.getByLabel("Bio")'));
+		expect(download).toHaveBeenCalledWith('bugmagnet-session-2027-01-15T10-30-00-000Z.cy.js', 'text/javascript', jasmine.stringContaining('cy.get("#bio")'));
+	});
+	it('persists optional notes edited in the entries list', async () => {
+		const noteInput = container.querySelector('[role=session-log-note]');
+		noteInput.value = 'Observed 500';
+		noteInput.dispatchEvent(new Event('change'));
+		await settle();
+		expect((await sessionLog.getEntries())[0].note).toBe('Observed 500');
 	});
 });

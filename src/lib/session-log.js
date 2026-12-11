@@ -22,6 +22,23 @@ export function SessionLog(storage, now) {
 	instance.clear = function () {
 		return storage.remove(SESSION_LOG_KEY);
 	};
+	instance.setNote = function (index, note) {
+		return readEntries().then((entries) => {
+			if (index < 0 || index >= entries.length) {
+				return false;
+			}
+			const updated = entries.slice(),
+				trimmed = typeof note === 'string' ? note.trim() : '',
+				entry = Object.assign({}, updated[index]);
+			if (trimmed) {
+				entry.note = trimmed;
+			} else {
+				delete entry.note;
+			}
+			updated[index] = entry;
+			return storage.set({ [SESSION_LOG_KEY]: updated }).then(() => true);
+		});
+	};
 	instance.record = function (details) {
 		return instance.isEnabled().then((enabled) => {
 			if (!enabled) {
@@ -38,6 +55,9 @@ export function SessionLog(storage, now) {
 					valueLength: value.length,
 					field: details.field || null
 				};
+			if (typeof details.note === 'string' && details.note.trim()) {
+				entry.note = details.note.trim();
+			}
 			return readEntries().then((entries) => {
 				const updated = entries.concat([entry]).slice(-MAX_ENTRIES);
 				return storage.set({ [SESSION_LOG_KEY]: updated }).then(() => true);
@@ -101,5 +121,193 @@ export function sessionLogToMarkdown(entries, generatedAt) {
 		const value = markdownCell(e.value, 120) + (e.valueLength > 120 ? ` (${e.valueLength} chars)` : '');
 		lines.push(`| ${markdownCell(e.time)} | ${markdownCell(e.frameUrl || e.pageUrl)} | ${markdownCell(describeFieldText(e.field))} | ${markdownCell(e.menu)} | ${markdownCell(e.mode)} | ${value} |`);
 	});
+	return lines.join('\n') + '\n';
+}
+
+function describeValidation(field) {
+	if (!field || field.valid === null || field.valid === undefined) {
+		return '';
+	}
+	if (field.valid) {
+		return 'valid';
+	}
+	return field.validationMessage ? `invalid (${field.validationMessage})` : 'invalid';
+}
+
+export function sessionLogToBugReport(entries, generatedAt) {
+	const pages = Array.from(new Set(entries.map(e => e.pageUrl).filter(Boolean))),
+		lines = [
+			'## Bug Report (Bug Magnet Exploratory Session)',
+			'',
+			`- **Generated:** ${(generatedAt || new Date()).toISOString()}`,
+			`- **Pages tested:** ${pages.length ? pages.join(', ') : 'N/A'}`,
+			`- **Inputs recorded:** ${entries.length}`,
+			''
+		];
+	if (!entries.length) {
+		lines.push('No exploratory inputs recorded.');
+		return lines.join('\n') + '\n';
+	}
+	lines.push('### Steps to Reproduce', '');
+	let lastPage = '';
+	entries.forEach((e, index) => {
+		const stepParts = [],
+			fieldText = describeFieldText(e.field),
+			validation = describeValidation(e.field),
+			preview = markdownCell(e.value, 120) + (e.valueLength > 120 ? ` (${e.valueLength} chars)` : '');
+		if (e.pageUrl && e.pageUrl !== lastPage) {
+			stepParts.push(`On \`${e.pageUrl}\`,`);
+			lastPage = e.pageUrl;
+		}
+		stepParts.push(`${e.mode || 'inject'} **${markdownCell(e.menu)}**`);
+		if (fieldText) {
+			stepParts.push(`into \`${fieldText}\``);
+		}
+		if (e.field && e.field.selector) {
+			stepParts.push(`(selector: \`${e.field.selector}\`)`);
+		}
+		stepParts.push(`with value \`${preview}\``);
+		if (validation) {
+			stepParts.push(`[validation: ${markdownCell(validation)}]`);
+		}
+		if (e.note) {
+			stepParts.push(`— Note: ${markdownCell(e.note)}`);
+		}
+		lines.push(`${index + 1}. ${stepParts.join(' ')}`);
+	});
+	lines.push(
+		'',
+		'### Test Data Summary',
+		'',
+		'| # | Field | Selector | Menu item | Validation | Value | Note |',
+		'| --- | --- | --- | --- | --- | --- | --- |'
+	);
+	entries.forEach((e, index) => {
+		const value = markdownCell(e.value, 80) + (e.valueLength > 80 ? ` (${e.valueLength} chars)` : ''),
+			selector = (e.field && e.field.selector) || '',
+			validation = describeValidation(e.field);
+		lines.push(`| ${index + 1} | ${markdownCell(describeFieldText(e.field))} | ${markdownCell(selector)} | ${markdownCell(e.menu)} | ${markdownCell(validation)} | ${value} | ${markdownCell(e.note || '')} |`);
+	});
+	lines.push(
+		'',
+		'### Expected Result',
+		'- _Describe the expected behavior here._',
+		'',
+		'### Actual Result',
+		'- _Describe the observed bug / error here._'
+	);
+	return lines.join('\n') + '\n';
+}
+
+function commentLine(text) {
+	return String(text || '').replace(/\r?\n/g, ' ');
+}
+
+function playwrightLocator(field) {
+	if (!field) {
+		return null;
+	}
+	if (field.testId) {
+		return `page.getByTestId(${JSON.stringify(field.testId)})`;
+	}
+	if (field.label) {
+		return `page.getByLabel(${JSON.stringify(field.label)})`;
+	}
+	if (field.placeholder) {
+		return `page.getByPlaceholder(${JSON.stringify(field.placeholder)})`;
+	}
+	if (field.selector) {
+		return `page.locator(${JSON.stringify(field.selector)})`;
+	}
+	if (field.id) {
+		return `page.locator(${JSON.stringify(`#${field.id}`)})`;
+	}
+	if (field.name) {
+		return `page.locator(${JSON.stringify(`${field.tag || 'input'}[name="${field.name}"]`)})`;
+	}
+	return field.tag ? `page.locator(${JSON.stringify(field.tag)})` : null;
+}
+
+export function sessionLogToPlaywright(entries, generatedAt) {
+	const lines = [
+		`// Generated by Bug Magnet on ${(generatedAt || new Date()).toISOString()}`,
+		"import { test, expect } from '@playwright/test';",
+		'',
+		"test('Bug Magnet exploratory session', async ({ page }) => {"
+	];
+	if (!entries.length) {
+		lines.push('\t// No values recorded.', '});');
+		return lines.join('\n') + '\n';
+	}
+	let currentUrl = '';
+	entries.forEach((e, index) => {
+		const locator = playwrightLocator(e.field),
+			validation = describeValidation(e.field);
+		if (e.pageUrl && e.pageUrl !== currentUrl) {
+			lines.push(`\tawait page.goto(${JSON.stringify(e.pageUrl)});`);
+			currentUrl = e.pageUrl;
+		}
+		lines.push(`\t// Step ${index + 1}: ${commentLine(e.menu)} (${commentLine(e.mode || 'inject')})${validation ? ` [${commentLine(validation)}]` : ''}`);
+		if (e.note) {
+			lines.push(`\t// Note: ${commentLine(e.note)}`);
+		}
+		if (locator) {
+			lines.push(`\tawait ${locator}.fill(${JSON.stringify(e.value)});`);
+		} else {
+			lines.push(`\t// Target field not captured (${commentLine(e.mode || 'unknown')} mode); value: ${JSON.stringify(e.value)}`);
+		}
+	});
+	lines.push('\t// Add assertions for expected application behavior below:', '\tawait expect(page).toHaveURL(/.*/);', '});');
+	return lines.join('\n') + '\n';
+}
+
+function cypressSelector(field) {
+	if (!field) {
+		return null;
+	}
+	if (field.selector) {
+		return field.selector;
+	}
+	if (field.testId) {
+		return `[data-testid="${field.testId}"]`;
+	}
+	if (field.id) {
+		return `#${field.id}`;
+	}
+	if (field.name) {
+		return `${field.tag || 'input'}[name="${field.name}"]`;
+	}
+	return field.tag || null;
+}
+
+export function sessionLogToCypress(entries, generatedAt) {
+	const lines = [
+		`// Generated by Bug Magnet on ${(generatedAt || new Date()).toISOString()}`,
+		"describe('Bug Magnet exploratory session', () => {",
+		"\tit('replays recorded exploratory inputs', () => {"
+	];
+	if (!entries.length) {
+		lines.push('\t\t// No values recorded.', '\t});', '});');
+		return lines.join('\n') + '\n';
+	}
+	let currentUrl = '';
+	entries.forEach((e, index) => {
+		const selector = cypressSelector(e.field),
+			validation = describeValidation(e.field);
+		if (e.pageUrl && e.pageUrl !== currentUrl) {
+			lines.push(`\t\tcy.visit(${JSON.stringify(e.pageUrl)});`);
+			currentUrl = e.pageUrl;
+		}
+		lines.push(`\t\t// Step ${index + 1}: ${commentLine(e.menu)} (${commentLine(e.mode || 'inject')})${validation ? ` [${commentLine(validation)}]` : ''}`);
+		if (e.note) {
+			lines.push(`\t\t// Note: ${commentLine(e.note)}`);
+		}
+		if (selector) {
+			lines.push(`\t\tcy.get(${JSON.stringify(selector)}).clear().type(${JSON.stringify(e.value)}, { parseSpecialCharSequences: false });`);
+		} else {
+			lines.push(`\t\t// Target field not captured (${commentLine(e.mode || 'unknown')} mode); value: ${JSON.stringify(e.value)}`);
+		}
+	});
+	lines.push('\t});', '});');
 	return lines.join('\n') + '\n';
 }

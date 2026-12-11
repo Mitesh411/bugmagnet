@@ -162,7 +162,7 @@
       "CVV": {
         "Successful": "900",
         "Does Not Match": "901",
-        "Not Processed": "46207"
+        "Not Processed": "902"
       }
     },
     "Braintree": {
@@ -266,6 +266,24 @@
           "Expired Card":"4000000000000069",
           "Processing Error":"4000000000000119"
         }
+      },
+      "3DS2 / SCA": {
+        "3DS2 authentication required": "4000002500003155",
+        "3DS2 challenge required": "4000002760003184",
+        "3DS2 authentication fails": "4000000000003220",
+        "3DS2 frictionless success": "4000000000003063"
+      }
+    },
+    "Adyen": {
+      "Valid": {
+        "Visa": "4111111111111111",
+        "MasterCard": "5500000000000004",
+        "American Express": "370000000000002"
+      },
+      "3DS2 / SCA": {
+        "3DS2 Challenge (Visa)": "4000000000001091",
+        "3DS2 Frictionless (Visa)": "4000000000001026",
+        "3DS2 Fallback to 3DS1": "4000000000001125"
       }
     },
     "Vantiv": {
@@ -309,6 +327,31 @@
       "64K + 1": { "_type": "size", "size": "65537", "template": "0123456789" }
     }
   },
+  "Dynamic Generators": {
+    "UUID v4": { "_type": "uuid" },
+    "ULID": { "_type": "ulid" },
+    "Unique QA email": { "_type": "uniqueEmail", "prefix": "qa", "domain": "example.com" },
+    "Current timestamp (ISO)": { "_type": "timestamp" },
+    "Current timestamp (Unix)": { "_type": "timestamp", "format": "unix" },
+    "Relative dates": {
+      "Yesterday (-1d)": { "_type": "relativeDate", "offset": "-1d" },
+      "Tomorrow (+1d)": { "_type": "relativeDate", "offset": "+1d" },
+      "Next month (+1m)": { "_type": "relativeDate", "offset": "+1m" },
+      "Last year (-1y)": { "_type": "relativeDate", "offset": "-1y" }
+    },
+    "Luhn test cards": {
+      "Valid Visa (16 digits)": { "_type": "luhn", "prefix": "411111", "length": 16, "valid": true },
+      "Valid MasterCard (16 digits)": { "_type": "luhn", "prefix": "555555", "length": 16, "valid": true },
+      "Invalid Luhn check digit": { "_type": "luhn", "prefix": "411111", "length": 16, "valid": false }
+    },
+    "Field-aware boundaries": {
+      "Exact maxlength": { "_type": "fieldBoundary", "boundary": "maxLength" },
+      "maxlength + 1 (overflow)": { "_type": "fieldBoundary", "boundary": "maxLengthPlusOne" },
+      "minlength - 1 (underflow)": { "_type": "fieldBoundary", "boundary": "minLengthMinusOne" },
+      "min - step (below min)": { "_type": "fieldBoundary", "boundary": "minMinusStep" },
+      "max + step (above max)": { "_type": "fieldBoundary", "boundary": "maxPlusStep" }
+    }
+  },
   "Whitespace": {
     "Tabs and newlines": "Contains\tTabs\nAnd\tNewlines",
     "Leading spaces": "  leading spaces",
@@ -316,13 +359,59 @@
     "spaces on both sides":" Space on both sides ",
     "Just whitespace": "\t \t\n \n "
   },
+  "Dates & Timezones": {
+    "ISO-8601 UTC": "2026-12-11T15:00:00Z",
+    "ISO-8601 with offset": "2026-12-11T15:00:00+05:30",
+    "Leap day (valid)": "2024-02-29",
+    "Non-leap Feb 29 (invalid)": "2025-02-29",
+    "Century non-leap (1900)": "1900-02-29",
+    "Y2K leap day (2000)": "2000-02-29",
+    "DST spring-forward gap (US)": "2026-03-08T02:30:00",
+    "DST fall-back overlap (US)": "2026-11-01T01:30:00",
+    "Unix Epoch 0": "1970-01-01T00:00:00Z",
+    "Pre-Epoch": "1969-12-31T23:59:59Z",
+    "Y2038 32-bit overflow": "2038-01-19T03:14:08Z",
+    "Far future (Y10K)": "10000-01-01",
+    "Year zero (invalid)": "0000-00-00"
+  },
+  "Phone Numbers": {
+    "Valid": {
+      "US E.164": "+14155550199",
+      "US formatted": "(415) 555-0199",
+      "US with extension": "+1-415-555-0199 ext. 1234",
+      "UK E.164": "+447700900077",
+      "India E.164": "+919876543210",
+      "Max 15 digits (E.164)": "+888123456789012"
+    },
+    "Invalid": {
+      "Too short": "+123",
+      "Exceeds 15-digit E.164 max": "+1234567890123456",
+      "Invalid US area code (000)": "+10005550199",
+      "Letters in number": "+1-800-FLOWERS",
+      "Leading double plus": "++14155550199"
+    }
+  },
   "Format exploits": {
     "SQL Injection": "Robert'); DROP TABLE Students;--",
     "JS Script Injection": "Nice site,  I think I'll take it. <script>alert('Executing JS')</script>",
     "JS String (XSS) Injection - single quote": "'-prompt()-'",
     "JS String (XSS) Injection - double quote": "\"-prompt()-\"",
     "HTML parsing": "<blink>Hello there</blink>",
-    "Broken HTML": "<i><b>Bold</i></b>"
+    "Broken HTML": "<i><b>Bold</i></b>",
+    "Modern Security": {
+      "SSTI (Jinja2/Twig)": "{{7*7}}",
+      "SSTI (Spring/EL)": "${7*7}",
+      "NoSQL Injection (MongoDB)": "{\"$ne\": null}",
+      "Path Traversal (Unix)": "../../../../etc/passwd",
+      "Path Traversal (Windows)": "..\\..\\..\\..\\windows\\win.ini",
+      "Prototype Pollution": "{\"__proto__\":{\"polluted\":true}}",
+      "CSV Formula Injection (=)": "=1+1",
+      "CSV Formula Injection (CMD)": "=CMD|' /C calc'!A0",
+      "SSRF (Cloud Metadata)": "http://169.254.169.254/latest/meta-data/",
+      "SSRF (Localhost IPv6)": "http://[::1]:80/",
+      "Command Injection": "; id; #",
+      "CRLF Header Injection": "test\r\nSet-Cookie: injected=1"
+    }
   },
   "Unicode": {
     "Direction": {
@@ -359,7 +448,7 @@
         "Letter + Symbol combiner": "A\u20DD",
         "Symbol + Diacritic": "\u2190\u0341",
         "only diacritic": "\u0341",
-        "only symbol combiner": "\u0341",
+        "only symbol combiner": "\u20DD",
         "only cantillation mark": "\u059F"
       },
       "Text with invisible spaces": {

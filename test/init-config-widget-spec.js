@@ -315,7 +315,7 @@ describe('initConfigWidget', () => {
 				browserInterface.saveOptions.and.callFake(options => {
 					expect(configList.children.length).toEqual(2);
 					expect(configList.children.item(1).querySelector('[role="name"]').innerHTML).toEqual('abc');
-					expect(configList.children.item(1).querySelector('[role="source"]').innerHTML).toEqual('<a href="http://a/b.json" target="_blank">b.json</a>');
+					expect(configList.children.item(1).querySelector('[role="source"]').innerHTML).toEqual('<a href="http://a/b.json" target="_blank" rel="noopener noreferrer">b.json</a>');
 					expect(options.additionalMenus).toEqual([
 						{name: 'first', source: 'fi.json'},
 						{name: 'abc', remote: true, source: 'http://a/b.json', config: {a: 'b'}}
@@ -325,6 +325,20 @@ describe('initConfigWidget', () => {
 				tryLoadingUrl('http://a/b.json');
 				await new Promise(resolve => setTimeout(resolve, 50));
 				expect(callbackExecuted).toBe(true);
+			});
+			it('rejects non-http/https remote URLs', () => {
+				submenuName.value = 'abc';
+				tryLoadingUrl('javascript:alert(1)');
+				expect(browserInterface.getRemoteFile).not.toHaveBeenCalled();
+				expect(statusMessage.innerHTML).toEqual('URL must start with http:// or https://');
+			});
+			it('surfaces storage errors when saveOptions rejects', async () => {
+				submenuName.value = 'abc';
+				browserInterface.getRemoteFile.and.returnValue(Promise.resolve(JSON.stringify({a: 'b'})));
+				browserInterface.saveOptions.and.returnValue(Promise.reject(new Error('QUOTA_BYTES exceeded')));
+				tryLoadingUrl('https://a/b.json');
+				await new Promise(resolve => setTimeout(resolve, 20));
+				expect(statusMessage.innerHTML).toEqual('QUOTA_BYTES exceeded');
 			});
 		});
 
@@ -374,5 +388,53 @@ describe('initConfigWidget', () => {
 
 	afterEach(() => {
 		underTest.remove();
+	});
+});
+
+describe('initConfigWidget built-in pack toggles', () => {
+	let container, browserInterface;
+	beforeEach(async () => {
+		container = document.createElement('div');
+		container.innerHTML = `
+			<div role="status"></div>
+			<div role="main-screen">
+				<input type="checkbox" role="option-skipStandard"/>
+				<input type="checkbox" role="option-skipAiRedTeam" checked="checked"/>
+				<div role="category-pack-list"></div>
+				<div role="no-custom"></div>
+				<div role="yes-custom"></div>
+				<div><div role="template"><span role="name"></span><span role="source"></span><button role="remove"></button></div></div>
+				<button role="add"></button><button role="close"></button>
+			</div>
+			<div role="file-loader">
+				<form>
+					<input role="submenu-name"/>
+					<button role="select-file-cover"></button><button role="back"></button>
+					<input type="file" role="file-selector"/>
+					<textarea role="custom-config-text"></textarea><button role="add-custom-config"></button>
+					<input role="remote-config-url"/><button role="add-remote-config"></button>
+				</form>
+			</div>`;
+		document.body.append(container);
+		browserInterface = jasmine.createSpyObj('browserInterface', ['readFile', 'getRemoteFile', 'saveOptions', 'closeWindow', 'getOptionsAsync']);
+		browserInterface.getOptionsAsync.and.returnValue(Promise.resolve({ skipAiRedTeam: false, hiddenCategories: ['Numbers'] }));
+		await initConfigWidget(container, browserInterface, ['Lorems', 'Numbers']);
+	});
+	afterEach(() => container.remove());
+	it('restores and toggles the AI Red-Teaming option', () => {
+		const aiBox = container.querySelector('[role=option-skipAiRedTeam]');
+		expect(aiBox.checked).toBe(true);
+		aiBox.click();
+		expect(browserInterface.saveOptions).toHaveBeenCalledWith(jasmine.objectContaining({ skipAiRedTeam: true }));
+	});
+	it('renders standard category checkboxes and persists hiddenCategories', () => {
+		const boxes = container.querySelectorAll('[role=category-pack-list] input[type=checkbox]');
+		expect(boxes.length).toBe(2);
+		expect(boxes[0].checked).toBe(true);
+		expect(boxes[1].checked).toBe(false);
+		boxes[0].click();
+		expect(browserInterface.saveOptions).toHaveBeenCalledWith(jasmine.objectContaining({
+			hiddenCategories: ['Numbers', 'Lorems']
+		}));
 	});
 });

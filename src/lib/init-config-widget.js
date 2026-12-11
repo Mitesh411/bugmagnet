@@ -1,8 +1,12 @@
-export function initConfigWidget(domElement, browserInterface) {
+export function initConfigWidget(domElement, browserInterface, standardCategories) {
 	let template,
 		list,
 		skipStandard,
-		additionalMenus = [];
+		skipAiRedTeam,
+		hiddenCategories = [],
+		additionalMenus = [],
+		aiRedTeamCheckbox,
+		categoryPackList;
 	const showErrorMsg = function (text) {
 			const statusElement = domElement.querySelector('[role=status]');
 			statusElement.textContent = text;
@@ -10,24 +14,68 @@ export function initConfigWidget(domElement, browserInterface) {
 				statusElement.textContent = '';
 			}, 1500);
 		},
+		isSafeHttpUrl = function (url) {
+			return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+		},
 		addLink = function (parentElement, url) {
+			if (!isSafeHttpUrl(url)) {
+				parentElement.textContent = url || '';
+				return;
+			}
 			const link = document.createElement('a');
 			link.setAttribute('href', url);
 			link.setAttribute('target', '_blank');
+			link.setAttribute('rel', 'noopener noreferrer');
 			link.textContent = url.replace(/.*\//g, '');
 			parentElement.appendChild(link);
 		},
 		saveOptions = function () {
-			browserInterface.saveOptions({
+			const options = {
 				additionalMenus: additionalMenus,
 				skipStandard: skipStandard
+			};
+			if (aiRedTeamCheckbox) {
+				options.skipAiRedTeam = !!skipAiRedTeam;
+			}
+			if (categoryPackList && Array.isArray(standardCategories) && standardCategories.length) {
+				options.hiddenCategories = hiddenCategories.slice();
+			}
+			return Promise.resolve(browserInterface.saveOptions(options))
+				.catch((e) => showErrorMsg((e && e.message) || String(e)));
+		},
+		renderCategoryPacks = function () {
+			if (!categoryPackList || !Array.isArray(standardCategories) || !standardCategories.length) {
+				return;
+			}
+			const hidden = new Set(hiddenCategories);
+			categoryPackList.innerHTML = '';
+			standardCategories.forEach((category) => {
+				const label = document.createElement('label'),
+					checkbox = document.createElement('input');
+				checkbox.type = 'checkbox';
+				checkbox.value = category;
+				checkbox.checked = !hidden.has(category);
+				checkbox.addEventListener('change', () => {
+					const nextHidden = new Set(hiddenCategories);
+					if (checkbox.checked) {
+						nextHidden.delete(category);
+					} else {
+						nextHidden.add(category);
+					}
+					hiddenCategories = Array.from(nextHidden);
+					saveOptions();
+				});
+				label.appendChild(checkbox);
+				label.appendChild(document.createTextNode(` ${category}`));
+				categoryPackList.appendChild(label);
 			});
 		},
 		rebuildMenu = function () {
 			list.innerHTML = '';
 			if (additionalMenus && additionalMenus.length) {
 				additionalMenus.forEach((configItem, index) => {
-					const clone = template.cloneNode(true);
+					const clone = template.cloneNode(true),
+						refreshButton = clone.querySelector('[role=refresh]');
 					list.appendChild(clone);
 					clone.querySelector('[role=name]').textContent = configItem.name;
 					if (configItem.remote) {
@@ -36,6 +84,24 @@ export function initConfigWidget(domElement, browserInterface) {
 						clone.querySelector('[role=source]').textContent = configItem.source || '';
 					}
 
+					if (refreshButton) {
+						if (configItem.remote && isSafeHttpUrl(configItem.source)) {
+							refreshButton.style.display = '';
+							refreshButton.addEventListener('click', () => {
+								browserInterface.getRemoteFile(configItem.source).then((result) => {
+									const parsed = JSON.parse(result);
+									if (!parsed || typeof parsed !== 'object') {
+										throw new Error('Configuration must be a JSON object or array');
+									}
+									additionalMenus[index] = Object.assign({}, configItem, { config: parsed });
+									rebuildMenu();
+									return saveOptions();
+								}).catch(showErrorMsg);
+							});
+						} else {
+							refreshButton.style.display = 'none';
+						}
+					}
 
 					clone.querySelector('[role=remove]').addEventListener('click', () => {
 						additionalMenus.splice(index, 1);
@@ -50,6 +116,10 @@ export function initConfigWidget(domElement, browserInterface) {
 				domElement.querySelector('[role=no-custom]').style.display = '';
 			}
 			domElement.querySelector('[role=option-skipStandard]').checked = (!!skipStandard);
+			if (aiRedTeamCheckbox) {
+				aiRedTeamCheckbox.checked = !skipAiRedTeam;
+			}
+			renderCategoryPacks();
 		},
 		showMainScreen = function () {
 			domElement.querySelector('[role=main-screen]').style.display = '';
@@ -57,10 +127,13 @@ export function initConfigWidget(domElement, browserInterface) {
 		},
 		addSubMenu = function (textContent, props) {
 			const parsed = JSON.parse(textContent);
+			if (!parsed || typeof parsed !== 'object') {
+				throw new Error('Configuration must be a JSON object or array');
+			}
 			additionalMenus.push(Object.assign({}, props, {config: parsed}));
 			showMainScreen();
 			rebuildMenu();
-			saveOptions();
+			return saveOptions();
 		},
 		restoreOptions = function () {
 			return browserInterface.getOptionsAsync().then((opts) => {
@@ -70,6 +143,8 @@ export function initConfigWidget(domElement, browserInterface) {
 					additionalMenus = [];
 				}
 				skipStandard = opts && opts.skipStandard;
+				skipAiRedTeam = !!(opts && opts.skipAiRedTeam);
+				hiddenCategories = (opts && Array.isArray(opts.hiddenCategories)) ? opts.hiddenCategories.slice() : [];
 				rebuildMenu();
 			});
 		},
@@ -100,6 +175,14 @@ export function initConfigWidget(domElement, browserInterface) {
 				skipStandard = !!skipStandardCheckbox.checked;
 				saveOptions();
 			});
+			aiRedTeamCheckbox = domElement.querySelector('[role=option-skipAiRedTeam]');
+			if (aiRedTeamCheckbox) {
+				aiRedTeamCheckbox.addEventListener('change', () => {
+					skipAiRedTeam = !aiRedTeamCheckbox.checked;
+					saveOptions();
+				});
+			}
+			categoryPackList = domElement.querySelector('[role=category-pack-list]');
 			domElement.querySelector('[role=file-selector]').addEventListener('change', function () {
 				const element = this,
 					fileInfo = this.files[0],
@@ -140,6 +223,8 @@ export function initConfigWidget(domElement, browserInterface) {
 					submenuField.value = '';
 				} else if (!url) {
 					return showErrorMsg('Please provide the url');
+				} else if (!isSafeHttpUrl(url)) {
+					return showErrorMsg('URL must start with http:// or https://');
 				} else {
 					browserInterface.getRemoteFile(url).then(result => {
 						addSubMenu(result, {name: submenuName, source: url, remote: true});

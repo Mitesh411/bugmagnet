@@ -64,21 +64,81 @@ function labelFor(element) {
 	return element.getAttribute('aria-label') || element.getAttribute('placeholder') || '';
 }
 
+function escapeAttrValue(value) {
+	return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function selectorFor(element) {
+	const tag = element.tagName.toLowerCase(),
+		testIdAttr = ['data-testid', 'data-test', 'data-cy'].find(attr => element.getAttribute(attr)),
+		name = element.getAttribute('name'),
+		type = element.getAttribute('type');
+	if (testIdAttr) {
+		return `[${testIdAttr}="${escapeAttrValue(element.getAttribute(testIdAttr))}"]`;
+	}
+	if (element.id) {
+		return `#${element.id}`;
+	}
+	if (name) {
+		return `${tag}[name="${escapeAttrValue(name)}"]`;
+	}
+	if (type) {
+		return `${tag}[type="${escapeAttrValue(type)}"]`;
+	}
+	return tag;
+}
+
+function parseMaxLength(element) {
+	if (!element.hasAttribute('maxlength')) {
+		return null;
+	}
+	const parsed = Number(element.getAttribute('maxlength'));
+	return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
 export function describeField(element) {
+	const validity = element.validity;
 	return {
 		tag: element.tagName.toLowerCase(),
 		type: element.getAttribute('type') || '',
 		name: element.getAttribute('name') || '',
 		id: element.id || '',
 		label: labelFor(element),
+		placeholder: element.getAttribute('placeholder') || '',
+		role: element.getAttribute('role') || '',
+		testId: element.getAttribute('data-testid') || element.getAttribute('data-test') || element.getAttribute('data-cy') || '',
+		selector: selectorFor(element),
+		maxLength: parseMaxLength(element),
+		pattern: element.getAttribute('pattern') || '',
+		valid: (validity && typeof validity.valid === 'boolean') ? validity.valid : null,
+		validationMessage: typeof element.validationMessage === 'string' ? element.validationMessage : '',
 		inShadowDom: element.getRootNode() instanceof element.ownerDocument.defaultView.ShadowRoot
 	};
 }
 
+function parseNumberAttr(element, attr) {
+	if (!element.hasAttribute(attr)) {
+		return null;
+	}
+	const parsed = Number(element.getAttribute(attr));
+	return Number.isFinite(parsed) ? parsed : null;
+}
+
+function readFieldConstraints(element) {
+	return {
+		type: element.getAttribute('type') || '',
+		maxLength: parseMaxLength(element),
+		minLength: parseNumberAttr(element, 'minlength'),
+		min: parseNumberAttr(element, 'min'),
+		max: parseNumberAttr(element, 'max'),
+		step: parseNumberAttr(element, 'step')
+	};
+}
+
 export function injectValueToActiveElement(request) {
-	const actualValue = getRequestValue(request),
-		domElement = findDeepActiveElement(document);
-	if (!domElement || !actualValue) {
+	const domElement = findDeepActiveElement(document),
+		actualValue = domElement ? getRequestValue(request, { field: readFieldConstraints(domElement) }) : false;
+	if (!domElement || actualValue === false || typeof actualValue !== 'string') {
 		return;
 	}
 	if (domElement.tagName === 'TEXTAREA' || domElement.tagName === 'INPUT') {
