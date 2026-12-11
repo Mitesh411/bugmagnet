@@ -17,6 +17,13 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 				statusElement.textContent = '';
 			}, 1500);
 		},
+		fetchRemoteWithPermission = function (url) {
+			if (typeof browserInterface.requestOriginPermission === 'function') {
+				return Promise.resolve(browserInterface.requestOriginPermission(url))
+					.then(() => browserInterface.getRemoteFile(url));
+			}
+			return browserInterface.getRemoteFile(url);
+		},
 		isSafeRemoteUrl = function (url) {
 			return typeof url === 'string' && (/^https:\/\//i.test(url.trim()) || isLoopbackUrl(url));
 		},
@@ -91,15 +98,16 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 						if (configItem.remote && isSafeRemoteUrl(configItem.source)) {
 							refreshButton.style.display = '';
 							refreshButton.addEventListener('click', () => {
-								browserInterface.getRemoteFile(configItem.source).then((result) => {
-									const checked = validateMenuConfig(JSON.parse(result));
-									if (!checked.valid) {
-										throw new Error(checked.error);
-									}
-									additionalMenus[index] = Object.assign({}, configItem, { config: checked.sanitized });
-									rebuildMenu();
-									return saveOptions();
-								}).catch(showErrorMsg);
+								fetchRemoteWithPermission(configItem.source)
+									.then((result) => {
+										const checked = validateMenuConfig(JSON.parse(result));
+										if (!checked.valid) {
+											throw new Error(checked.error);
+										}
+										additionalMenus[index] = Object.assign({}, configItem, { config: checked.sanitized });
+										rebuildMenu();
+										return saveOptions();
+									}).catch(showErrorMsg);
 							});
 						} else {
 							refreshButton.style.display = 'none';
@@ -229,11 +237,12 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 				} else if (!isSafeRemoteUrl(url)) {
 					return showErrorMsg('Remote URL must use https:// (or http://localhost)');
 				} else {
-					browserInterface.getRemoteFile(url).then(result => {
-						addSubMenu(result, {name: submenuName, source: url, remote: true});
-						submenuField.value = '';
-						urlField.value = '';
-					}).catch(showErrorMsg);
+					fetchRemoteWithPermission(url)
+						.then(result => {
+							addSubMenu(result, {name: submenuName, source: url, remote: true});
+							submenuField.value = '';
+							urlField.value = '';
+						}).catch(showErrorMsg);
 				}
 			});
 

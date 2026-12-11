@@ -1,5 +1,5 @@
 {
-  "test_page": "./testem/jasmine2runner.mustache",
+  "test_page": "./testem/jasmine2runner.html",
 	"serve_files": [
 		"./testem/compiled/**/*.js"
 	],
@@ -7,7 +7,7 @@
         "src/**/*.js",
         "test/**/*.js"
   ],
-	"before_tests": "esbuild test/*-spec.js --bundle --outdir=testem/compiled --platform=browser --format=esm --target=es2020 --sourcemap",
+	"before_tests": "node scripts/build-tests.mjs",
 	"launch_in_dev": ["Chromium", "Firefox"],
 	"launch_in_ci": ["Chromium", "Firefox"],
 	"browser_args": {
