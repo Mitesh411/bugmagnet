@@ -4,17 +4,17 @@
   "scripts": {
     "eslint": "eslint",
     "lint": "eslint src test",
-    "build": "esbuild src/main/*.js --bundle --minify --outdir=pack --platform=browser --format=esm --target=es2020",
-    "build:test": "esbuild test/*-spec.js --bundle --outdir=testem/compiled --platform=browser --format=esm --target=es2020 --sourcemap",
-    "pretest": "npm run lint && rm -rf testem/compiled",
+    "build": "esbuild src/main/extension.js src/main/inject-value.js src/main/options.js src/main/paste.js src/main/smart-edge-cases.js --bundle --minify --outdir=pack --platform=browser --format=esm --target=es2020",
+    "build:test": "node scripts/build-tests.mjs",
+    "pretest": "npm run lint",
     "test": "testem ci -R dot",
     "pretest-browser": "npm run pretest",
     "test-browser": "testem -p 7357",
     "pretest-chrome": "npm run pretest",
     "test-chrome": "testem -l Chrome",
     "sourcemap": "sourcemap-lookup",
-    "prepack-extension": "rm -rf pack && cp -R template pack",
-    "pack-extension": "esbuild src/main/*.js --bundle --minify --outdir=pack --platform=browser --format=esm --target=es2020"
+    "prepack-extension": "node scripts/pack-assets.mjs",
+    "pack-extension": "esbuild src/main/extension.js src/main/inject-value.js src/main/options.js src/main/paste.js src/main/smart-edge-cases.js --bundle --minify --outdir=pack --platform=browser --format=esm --target=es2020"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

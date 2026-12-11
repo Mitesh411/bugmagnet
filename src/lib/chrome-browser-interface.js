@@ -192,6 +192,26 @@ export function ChromeBrowserInterface(chrome) {
 			}
 		});
 	};
+	instance.requestOriginPermission = function (url) {
+		return new Promise((resolve, reject) => {
+			try {
+				const originPattern = `${new URL(url).origin}/*`;
+				if (!chrome.permissions || typeof chrome.permissions.request !== 'function') {
+					resolve();
+					return;
+				}
+				chrome.permissions.request({ origins: [originPattern] }, (granted) => {
+					if (granted) {
+						resolve();
+					} else {
+						reject(new Error('Host permission denied for remote URL'));
+					}
+				});
+			} catch (e) {
+				reject(e);
+			}
+		});
+	};
 	instance.removePermissions = function (permissionsArray) {
 		return new Promise((resolve) => chrome.permissions.remove({permissions: permissionsArray}, resolve));
 	};

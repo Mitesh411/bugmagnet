@@ -133,5 +133,18 @@ describe('ChromeBrowserInterface', () => {
 			await expectAsync(underTest.getRemoteFile('https://safe.example/config.json', { maxBytes: 100, fetchImpl: bigFetch }))
 				.toBeRejectedWithError(/byte limit/);
 		});
+		it('requests origin-scoped optional host permission for remote URLs', async () => {
+			chromeMock.permissions = {
+				request: jasmine.createSpy('request').and.callFake((req, cb) => cb(true))
+			};
+			await expectAsync(underTest.requestOriginPermission('https://cfg.example/path/menu.json')).toBeResolved();
+			expect(chromeMock.permissions.request).toHaveBeenCalledWith(
+				{ origins: ['https://cfg.example/*'] },
+				jasmine.any(Function)
+			);
+			chromeMock.permissions.request.and.callFake((req, cb) => cb(false));
+			await expectAsync(underTest.requestOriginPermission('https://denied.example/menu.json'))
+				.toBeRejectedWithError(/Host permission denied/);
+		});
 	});
 });
