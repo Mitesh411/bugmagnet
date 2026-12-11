@@ -6,4 +6,5 @@ SpecRunner.html
 .grunt
 .DS_Store
 pack
+pack.pem
 testem/compiled
