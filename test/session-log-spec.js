@@ -8,7 +8,7 @@ import {
 	MAX_ENTRIES,
 	MAX_VALUE_LENGTH
 } from '../src/lib/session-log.js';
-import { initSessionLogWidget } from '../src/lib/init-session-log-widget.js';
+import { initSessionLogWidget, SESSION_LOG_PAGE_SIZE } from '../src/lib/init-session-log-widget.js';
 
 const fakeStorageArea = function () {
 	const data = {};
@@ -316,5 +316,25 @@ describe('initSessionLogWidget extended exports', () => {
 		noteInput.dispatchEvent(new Event('change'));
 		await settle();
 		expect((await sessionLog.getEntries())[0].note).toBe('Observed 500');
+	});
+	it('paginates large session logs and loads older entries on Show more', async () => {
+		const many = Array.from({ length: SESSION_LOG_PAGE_SIZE + 15 }, (_, i) => ({
+			time: '2027-01-15T10:30:00.000Z',
+			pageUrl: 'https://example.com',
+			frameUrl: '',
+			menu: `Item ${i + 1}`,
+			mode: 'inject',
+			value: `v${i + 1}`,
+			valueLength: 2,
+			field: null
+		}));
+		storage.data.sessionLog = many;
+		await initSessionLogWidget(container, sessionLog, download, fixedTime, copyText);
+		expect(container.querySelectorAll('.session-log-entry').length).toBe(SESSION_LOG_PAGE_SIZE);
+		const showMore = container.querySelector('[role=session-log-show-more]');
+		expect(showMore).not.toBeNull();
+		showMore.click();
+		expect(container.querySelectorAll('.session-log-entry').length).toBe(SESSION_LOG_PAGE_SIZE + 15);
+		expect(container.querySelector('[role=session-log-show-more]')).toBeNull();
 	});
 });

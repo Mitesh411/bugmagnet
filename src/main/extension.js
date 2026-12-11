@@ -3,6 +3,7 @@ import { ChromeMenuBuilder } from '../lib/chrome-menu-builder.js';
 import { ChromeBrowserInterface } from '../lib/chrome-browser-interface.js';
 import { processMenuObject } from '../lib/process-menu-object.js';
 import { SessionLog } from '../lib/session-log.js';
+import { handleSaveCustomPackMessage } from '../lib/validate-menu-config.js';
 import standardConfig from '../../template/config.json';
 import aiRedTeamConfig from '../../template/ai-redteam-config.json';
 
@@ -29,14 +30,8 @@ if (chrome.runtime && chrome.runtime.onStartup) {
 	chrome.runtime.onStartup.addListener(() => contextMenu.init());
 }
 if (chrome.runtime && chrome.runtime.onMessage) {
-	chrome.runtime.onMessage.addListener((message) => {
-		if (message && message.action === 'saveCustomPack' && message.name && message.config) {
-			browserInterface.getOptionsAsync().then((opts) => {
-				const existing = (opts && Array.isArray(opts.additionalMenus)) ? opts.additionalMenus.slice() : [];
-				existing.push({ name: message.name, source: 'Smart Field Pack', config: message.config });
-				return browserInterface.saveOptions(Object.assign({}, opts, { additionalMenus: existing }));
-			});
-		}
+	chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+		return handleSaveCustomPackMessage(message, sender, sendResponse, browserInterface, chrome.runtime.id);
 	});
 }
 

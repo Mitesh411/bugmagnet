@@ -2,8 +2,8 @@ import { ChromeBrowserInterface } from '../lib/chrome-browser-interface.js';
 import { initConfigWidget } from '../lib/init-config-widget.js';
 import { initSessionLogWidget } from '../lib/init-session-log-widget.js';
 import { SessionLog } from '../lib/session-log.js';
-import { loadAiConfig, saveAiConfig } from '../lib/ai-provider.js';
-import standardConfig from '../../template/config.json';
+import { loadAiConfig, saveAiConfig, validateAiEndpoint } from '../lib/ai-provider.js';
+import { STANDARD_CATEGORIES } from '../lib/standard-categories.js';
 
 const download = function (fileName, mimeType, text) {
 		const url = URL.createObjectURL(new Blob([text], { type: `${mimeType};charset=utf-8` })),
@@ -21,7 +21,15 @@ const download = function (fileName, mimeType, text) {
 		}
 		return Promise.reject(new Error('Clipboard unavailable'));
 	},
-	initAiSettings = function (container, storage) {
+	requestOriginPermission = function (originPattern) {
+		if (!originPattern || !chrome.permissions || typeof chrome.permissions.request !== 'function') {
+			return Promise.resolve(true);
+		}
+		return new Promise((resolve) => {
+			chrome.permissions.request({ origins: [originPattern] }, granted => resolve(!!granted));
+		});
+	},
+	initAiSettings = function (container, localStorage, sessionStorage) {
 		if (!container) {
 			return;
 		}
@@ -29,9 +37,11 @@ const download = function (fileName, mimeType, text) {
 			endpointEl = container.querySelector('[role=ai-endpoint]'),
 			modelEl = container.querySelector('[role=ai-model]'),
 			apiKeyEl = container.querySelector('[role=ai-api-key]'),
+			persistKeyEl = container.querySelector('[role=ai-persist-key]'),
+			confirmSendEl = container.querySelector('[role=ai-confirm-send]'),
 			statusEl = container.querySelector('[role=ai-status]'),
 			saveBtn = container.querySelector('[role=ai-save]');
-		loadAiConfig(storage).then((cfg) => {
+		loadAiConfig(localStorage, sessionStorage).then((cfg) => {
 			if (providerEl) {
 				providerEl.value = cfg.provider;
 			}
@@ -44,18 +54,45 @@ const download = function (fileName, mimeType, text) {
 			if (apiKeyEl) {
 				apiKeyEl.value = cfg.apiKey;
 			}
+			if (persistKeyEl) {
+				persistKeyEl.checked = !!cfg.persistApiKey;
+			}
+			if (confirmSendEl) {
+				confirmSendEl.checked = cfg.confirmExternalSend !== false;
+			}
 		});
 		if (saveBtn) {
 			saveBtn.addEventListener('click', (e) => {
 				e.preventDefault();
-				saveAiConfig(storage, {
-					provider: providerEl && providerEl.value,
-					endpoint: endpointEl && endpointEl.value,
-					model: modelEl && modelEl.value,
-					apiKey: apiKeyEl && apiKeyEl.value
+				const nextCfg = {
+						provider: providerEl && providerEl.value,
+						endpoint: endpointEl && endpointEl.value,
+						model: modelEl && modelEl.value,
+						apiKey: apiKeyEl && apiKeyEl.value,
+						persistApiKey: !!(persistKeyEl && persistKeyEl.checked),
+						confirmExternalSend: confirmSendEl ? !!confirmSendEl.checked : true
+					},
+					validation = validateAiEndpoint(nextCfg.provider, nextCfg.endpoint);
+				if (!validation.valid) {
+					if (statusEl) {
+						statusEl.textContent = validation.error;
+					}
+					return;
+				}
+				requestOriginPermission(validation.origin).then((granted) => {
+					if (!granted) {
+						throw new Error('Host permission was denied for this AI endpoint');
+					}
+					return saveAiConfig(localStorage, nextCfg, sessionStorage);
 				}).then(() => {
 					if (statusEl) {
-						statusEl.textContent = 'AI settings saved locally.';
+						statusEl.textContent = nextCfg.persistApiKey
+							? 'AI settings saved locally.'
+							: 'AI settings saved (API key kept for this browser session only).';
+					}
+				}).catch((err) => {
+					if (statusEl) {
+						statusEl.textContent = (err && err.message) || String(err);
 					}
 				});
 			});
@@ -63,14 +100,15 @@ const download = function (fileName, mimeType, text) {
 	};
 
 document.addEventListener('DOMContentLoaded', () => {
-	initConfigWidget(document.getElementById('main'), new ChromeBrowserInterface(chrome), Object.keys(standardConfig));
+	const sessionStorage = chrome.storage && chrome.storage.session ? chrome.storage.session : null;
+	initConfigWidget(document.getElementById('main'), new ChromeBrowserInterface(chrome), STANDARD_CATEGORIES);
 	initSessionLogWidget(
 		document.getElementById('session-log'),
 		new SessionLog(chrome.storage.local),
 		download,
 		null,
 		copyText,
-		() => loadAiConfig(chrome.storage.local)
+		() => loadAiConfig(chrome.storage.local, sessionStorage)
 	);
-	initAiSettings(document.getElementById('ai-settings'), chrome.storage.local);
+	initAiSettings(document.getElementById('ai-settings'), chrome.storage.local, sessionStorage);
 });

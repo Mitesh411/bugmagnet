@@ -4,7 +4,7 @@
   "scripts": {
     "eslint": "eslint",
     "lint": "eslint src test",
-    "build": "esbuild src/main/*.js --bundle --outdir=pack --platform=browser --format=esm --target=es2020",
+    "build": "esbuild src/main/*.js --bundle --minify --outdir=pack --platform=browser --format=esm --target=es2020",
     "build:test": "esbuild test/*-spec.js --bundle --outdir=testem/compiled --platform=browser --format=esm --target=es2020 --sourcemap",
     "pretest": "npm run lint && rm -rf testem/compiled",
     "test": "testem ci -R dot",
@@ -14,7 +14,7 @@
     "test-chrome": "testem -l Chrome",
     "sourcemap": "sourcemap-lookup",
     "prepack-extension": "rm -rf pack && cp -R template pack",
-    "pack-extension": "esbuild src/main/*.js --bundle --outdir=pack --platform=browser --format=esm --target=es2020"
+    "pack-extension": "esbuild src/main/*.js --bundle --minify --outdir=pack --platform=browser --format=esm --target=es2020"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

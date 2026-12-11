@@ -114,13 +114,24 @@ describe('ChromeBrowserInterface', () => {
 				args: ['secret']
 			}));
 		});
-		it('uses a non-intrusive Shadow DOM toast instead of alert() for showMessage', async () => {
+		it('uses a non-intrusive closed Shadow DOM toast instead of alert() for showMessage', async () => {
 			await underTest.showMessage('Could not access clipboard', 12);
 			const call = chromeMock.scripting.executeScript.calls.mostRecent().args[0];
 			expect(call.target).toEqual({ tabId: 12 });
 			expect(call.args).toEqual(['Could not access clipboard']);
 			expect(String(call.func)).not.toContain('alert(');
 			expect(String(call.func)).toContain('attachShadow');
+			expect(String(call.func)).toContain('closed');
+		});
+		it('enforces https and response byte limits in getRemoteFile', async () => {
+			await expectAsync(underTest.getRemoteFile('http://evil.example/config.json')).toBeRejectedWithError(/https:\/\//);
+			const bigFetch = () => Promise.resolve({
+				ok: true,
+				headers: { get: () => null },
+				text: () => Promise.resolve('x'.repeat(500))
+			});
+			await expectAsync(underTest.getRemoteFile('https://safe.example/config.json', { maxBytes: 100, fetchImpl: bigFetch }))
+				.toBeRejectedWithError(/byte limit/);
 		});
 	});
 });

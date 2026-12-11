@@ -1,6 +1,7 @@
 import standardConfig from '../template/config.json';
 import aiRedTeamConfig from '../template/ai-redteam-config.json';
 import { getRequestValue } from '../src/lib/get-request-value.js';
+import { STANDARD_CATEGORIES } from '../src/lib/standard-categories.js';
 
 describe('Built-in datasets', () => {
 	describe('AI / LLM Red-Teaming pack (P1.1)', () => {
@@ -37,6 +38,9 @@ describe('Built-in datasets', () => {
 		it('fixes historical Authorize.net CVV and Unicode symbol combiner typos', () => {
 			expect(standardConfig['Payment cards']['Authorize.net'].CVV['Not Processed']).toBe('902');
 			expect(standardConfig.Unicode.Length.Nonsense['only symbol combiner']).toBe('\u20DD');
+		});
+		it('keeps STANDARD_CATEGORIES in sync with template/config.json top-level keys', () => {
+			expect(STANDARD_CATEGORIES).toEqual(Object.keys(standardConfig));
 		});
 	});
 });

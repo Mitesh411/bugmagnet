@@ -11,11 +11,14 @@ import {
 	runCoverageGapCoach
 } from './session-copilot.js';
 
+export const SESSION_LOG_PAGE_SIZE = 50;
+
 // Wires the session log section of the options page.
 // `download(fileName, mimeType, text)` saves a file for the user.
 // `copyText(text)` copies text to the clipboard (optional; falls back to download).
 // `getAiConfig()` returns the opt-in AI provider config (optional).
 export function initSessionLogWidget(domElement, sessionLog, download, now, copyText, getAiConfig) {
+	let visibleLimit = SESSION_LOG_PAGE_SIZE;
 	const currentTime = now || (() => new Date()),
 		checkbox = domElement.querySelector('[role=session-log-enabled]'),
 		countElement = domElement.querySelector('[role=session-log-count]'),
@@ -54,19 +57,22 @@ export function initSessionLogWidget(domElement, sessionLog, download, now, copy
 		resolveAiConfig = function () {
 			return typeof getAiConfig === 'function' ? Promise.resolve(getAiConfig()) : Promise.resolve(null);
 		},
+		confirmExternalSend = function (message) {
+			return typeof window !== 'undefined' && typeof window.confirm === 'function' ? window.confirm(message) : true;
+		},
 		runCopilot = function (action) {
 			return Promise.all([sessionLog.getEntries(), resolveAiConfig()]).then(([entries, aiConfig]) => {
 				if (action === 'bug') {
 					const obs = observationInput ? observationInput.value : '';
-					return draftBugReportWithCopilot(entries, obs, aiConfig, currentTime())
+					return draftBugReportWithCopilot(entries, obs, aiConfig, currentTime(), null, confirmExternalSend)
 						.then(res => setCopilotOutput(res.markdown, `Bug report drafted (${res.source}).`));
 				}
 				if (action === 'test') {
-					return refineAutomatedTestWithCopilot(entries, 'playwright', aiConfig, currentTime())
+					return refineAutomatedTestWithCopilot(entries, 'playwright', aiConfig, currentTime(), null, confirmExternalSend)
 						.then(res => setCopilotOutput(res.code, `Playwright test refined (${res.source}).`));
 				}
 				if (action === 'gaps') {
-					return runCoverageGapCoach(entries, aiConfig)
+					return runCoverageGapCoach(entries, aiConfig, null, confirmExternalSend)
 						.then(res => setCopilotOutput(res.markdown, `Coverage gap analysis ready (${res.source}).`));
 				}
 			});
@@ -75,9 +81,13 @@ export function initSessionLogWidget(domElement, sessionLog, download, now, copy
 			if (!entriesList) {
 				return;
 			}
+			const total = entries.length,
+				startIndex = Math.max(0, total - visibleLimit),
+				slice = entries.slice(startIndex);
 			entriesList.innerHTML = '';
-			entries.forEach((entry, index) => {
-				const row = document.createElement('div'),
+			slice.forEach((entry, offset) => {
+				const index = startIndex + offset,
+					row = document.createElement('div'),
 					summary = document.createElement('div'),
 					noteInput = document.createElement('input'),
 					fieldLabel = entry.field && (entry.field.label || entry.field.selector || entry.field.name || entry.field.id || entry.field.tag);
@@ -96,6 +106,17 @@ export function initSessionLogWidget(domElement, sessionLog, download, now, copy
 				row.appendChild(noteInput);
 				entriesList.appendChild(row);
 			});
+			if (startIndex > 0) {
+				const moreBtn = document.createElement('button');
+				moreBtn.type = 'button';
+				moreBtn.setAttribute('role', 'session-log-show-more');
+				moreBtn.textContent = `Show older entries (${startIndex} remaining)`;
+				moreBtn.addEventListener('click', () => {
+					visibleLimit += SESSION_LOG_PAGE_SIZE;
+					renderEntries(entries);
+				});
+				entriesList.appendChild(moreBtn);
+			}
 		},
 		refresh = function () {
 			return sessionLog.getEntries().then((entries) => {

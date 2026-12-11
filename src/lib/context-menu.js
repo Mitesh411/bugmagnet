@@ -5,20 +5,27 @@ import { getRequestValue } from './get-request-value.js';
 import { generateFieldEdgeCases } from './smart-field-edge-cases.js';
 
 const modeNames = {
-	injectValue: 'inject',
-	paste: 'paste',
-	copy: 'copy'
-};
+		injectValue: 'inject',
+		paste: 'paste',
+		copy: 'copy'
+	},
+	SERVICE_WORKER_DYNAMIC_TYPES = new Set(['uuid', 'ulid', 'timestamp', 'relativeDate', 'uniqueEmail', 'luhn', 'regex']);
 
 export function ContextMenu(standardConfig, browserInterface, menuBuilder, processMenuObject, pasteSupported, sessionLog, aiRedTeamConfig) {
 	let handlerType = 'injectValue',
-		storageListenerWired = false;
+		storageListenerWired = false,
+		menuOpQueue = Promise.resolve();
 	const instance = this,
 		handlerMenus = {},
 		handlers = {
 			injectValue: injectValueRequestHandler,
 			paste: pasteRequestHandler,
 			copy: copyRequestHandler
+		},
+		enqueueMenuOp = function (op) {
+			const next = menuOpQueue.then(op, op);
+			menuOpQueue = next.catch(() => {});
+			return trackReady(next);
 		},
 		persistMode = function (mode) {
 			if (typeof browserInterface.saveMode === 'function') {
@@ -42,16 +49,21 @@ export function ContextMenu(standardConfig, browserInterface, menuBuilder, proce
 			}
 			return promise;
 		},
-		recordInSessionLog = function (requestValue, clickInfo, mode, field) {
+		recordInSessionLog = function (requestValue, clickInfo, mode, result) {
 			if (!sessionLog) {
 				return;
 			}
+			const isWrapped = result && typeof result === 'object' &&
+					Object.prototype.hasOwnProperty.call(result, 'field') &&
+					typeof result.value === 'string',
+				field = isWrapped ? result.field : result,
+				loggedValue = isWrapped ? result.value : getRequestValue(requestValue);
 			return sessionLog.record({
 				menu: clickInfo && clickInfo.title,
 				pageUrl: clickInfo && clickInfo.pageUrl,
 				frameUrl: clickInfo && clickInfo.frameUrl,
 				mode: modeNames[mode],
-				value: getRequestValue(requestValue),
+				value: loggedValue,
 				field: mode === 'injectValue' ? field : null
 			}).catch((e) => console.warn('Bug Magnet could not update the session log', e));
 		},
@@ -62,6 +74,12 @@ export function ContextMenu(standardConfig, browserInterface, menuBuilder, proce
 				toValue = function (value) {
 					if (typeof (value) === 'string') {
 						return { '_type': 'literal', 'value': value};
+					}
+					if (value && typeof (value) === 'object' && SERVICE_WORKER_DYNAMIC_TYPES.has(value._type)) {
+						const resolved = getRequestValue(value);
+						if (typeof resolved === 'string') {
+							return { '_type': 'literal', 'value': resolved };
+						}
 					}
 					return value;
 				},
@@ -186,17 +204,16 @@ export function ContextMenu(standardConfig, browserInterface, menuBuilder, proce
 			}
 			storageListenerWired = true;
 			browserInterface.addStorageListener(() => {
-				return trackReady(
-					menuBuilder.removeAll()
-						.then(() => Promise.all([browserInterface.getOptionsAsync(), restoreMode()]))
-						.then(([options]) => rebuildMenu(options))
-				);
+				return enqueueMenuOp(() => menuBuilder.removeAll()
+					.then(() => Promise.all([browserInterface.getOptionsAsync(), restoreMode()]))
+					.then(([options]) => rebuildMenu(options)));
 			});
 		};
 	// Hydrates in-memory click handlers and persisted mode on MV3 service worker wake
-	// without tearing down Chrome's persisted context menus.
+	// without tearing down Chrome's persisted context menus. Serialized with init() and
+	// storage rebuilds via menuOpQueue so concurrent operations never interleave.
 	instance.hydrate = function () {
-		const hydration = Promise.all([browserInterface.getOptionsAsync(), restoreMode()])
+		return enqueueMenuOp(() => Promise.all([browserInterface.getOptionsAsync(), restoreMode()])
 			.then(([options]) => {
 				if (typeof menuBuilder.resetState === 'function') {
 					menuBuilder.resetState();
@@ -212,17 +229,15 @@ export function ContextMenu(standardConfig, browserInterface, menuBuilder, proce
 					}
 				}
 				wireStorageListener();
-			});
-		return trackReady(hydration);
+			}));
 	};
 	instance.init = function () {
 		// Context menus persist across MV3 service worker restarts, so clear them first
 		// to avoid "duplicate id" errors when rebuilding menus on install/startup.
-		const initialization = menuBuilder.removeAll()
+		return enqueueMenuOp(() => menuBuilder.removeAll()
 			.then(() => Promise.all([browserInterface.getOptionsAsync(), restoreMode()]))
 			.then(([options]) => rebuildMenu(options))
-			.then(wireStorageListener);
-		return trackReady(initialization);
+			.then(wireStorageListener));
 	};
 };
 

@@ -1,3 +1,5 @@
+import { resolveFieldBoundaryValue, resolveSizeValue } from './resolve-page-value.js';
+
 const type_flag = '_type',
 	CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ',
 	MAX_REGEX_LENGTH = 256,
@@ -130,15 +132,7 @@ const type_flag = '_type',
 			return request.value;
 		},
 		size: function (request) {
-			const size = parseInt(request.size, 10);
-			if (!request.template || typeof (request.template) !== 'string' || !(size > 0)) {
-				return false;
-			}
-			let value = request.template;
-			while (value.length < size) {
-				value += request.template;
-			}
-			return value.substring(0, size);
+			return resolveSizeValue(request);
 		},
 		uuid: function (request, ctx) {
 			if (!ctx?.random && typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -227,30 +221,7 @@ const type_flag = '_type',
 			return generateFromRegex(request.pattern, getRandom(ctx));
 		},
 		fieldBoundary: function (request, ctx) {
-			const field = (ctx && ctx.field) || {},
-				boundary = request.boundary,
-				step = Number.isFinite(field.step) && field.step > 0 ? field.step : 1;
-			if (boundary === 'maxLength') {
-				const len = Number.isFinite(field.maxLength) && field.maxLength > 0 ? field.maxLength : 255;
-				return 'a'.repeat(Math.min(len, 65536));
-			}
-			if (boundary === 'maxLengthPlusOne') {
-				const len = Number.isFinite(field.maxLength) && field.maxLength > 0 ? field.maxLength + 1 : 256;
-				return 'a'.repeat(Math.min(len, 65537));
-			}
-			if (boundary === 'minLengthMinusOne') {
-				const len = Number.isFinite(field.minLength) && field.minLength > 1 ? field.minLength - 1 : 0;
-				return 'a'.repeat(len);
-			}
-			if (boundary === 'minMinusStep') {
-				const base = Number.isFinite(field.min) ? field.min : 0;
-				return String(Number((base - step).toFixed(6)));
-			}
-			if (boundary === 'maxPlusStep') {
-				const base = Number.isFinite(field.max) ? field.max : 999999999;
-				return String(Number((base + step).toFixed(6)));
-			}
-			return false;
+			return resolveFieldBoundaryValue(request, ctx && ctx.field);
 		}
 	};
 

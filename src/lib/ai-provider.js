@@ -1,43 +1,119 @@
 // Opt-in, privacy-first AI provider abstraction.
 // Defaults to 'none' (100% offline deterministic mode).
 export const AI_CONFIG_KEY = 'aiConfig',
+	AI_SESSION_KEY = 'aiSessionApiKey',
+	DEFAULT_AI_TIMEOUT_MS = 30000,
+	MAX_AI_RESPONSE_BYTES = 262144,
 	DEFAULT_AI_CONFIG = {
 		provider: 'none',
 		endpoint: 'http://localhost:11434/v1/chat/completions',
 		model: 'llama3.2',
-		apiKey: ''
+		apiKey: '',
+		persistApiKey: false,
+		confirmExternalSend: true
 	};
+
+export function isLoopbackUrl(url) {
+	if (typeof url !== 'string' || !url.trim()) {
+		return false;
+	}
+	try {
+		const parsed = new URL(url.trim()),
+			host = parsed.hostname.toLowerCase();
+		return (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+			(host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]');
+	} catch (e) {
+		return false;
+	}
+}
+
+export function validateAiEndpoint(provider, endpoint) {
+	if (!provider || provider === 'none' || provider === 'chrome') {
+		return { valid: true };
+	}
+	if (typeof endpoint !== 'string' || !endpoint.trim()) {
+		return { valid: false, error: 'Please provide an AI endpoint URL' };
+	}
+	try {
+		const parsed = new URL(endpoint.trim()),
+			loopback = isLoopbackUrl(endpoint);
+		if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+			return { valid: false, error: 'AI endpoint must use https:// (or http://localhost)' };
+		}
+		if (parsed.protocol === 'http:' && !loopback) {
+			return { valid: false, error: 'Remote AI endpoints must use https:// to protect credentials and data' };
+		}
+		return { valid: true, origin: `${parsed.origin}/*`, loopback: loopback };
+	} catch (e) {
+		return { valid: false, error: 'Invalid AI endpoint URL' };
+	}
+}
 
 export function redactForAi(text) {
 	if (typeof text !== 'string' || !text) {
 		return '';
 	}
 	return text
+		.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
 		.replace(/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED_AWS_KEY]')
+		.replace(/\b(?:sk|pk|rk)-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{16,}\b/g, '[REDACTED_API_KEY]')
+		.replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, '[REDACTED_GH_TOKEN]')
+		.replace(/\bAIza[0-9A-Za-z_-]{35}\b/g, '[REDACTED_GOOGLE_KEY]')
 		.replace(/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED_TOKEN]')
+		.replace(/([?&](?:token|api_key|apikey|key|secret|password|auth)=)[^&\s"'`]+/gi, '$1[REDACTED_SECRET]')
 		.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[REDACTED_JWT]')
 		.replace(/\b\d{3}-\d{2}-\d{4}\b/g, '[REDACTED_SSN]')
 		.replace(/\b(?:\d[ -]*?){13,19}\b/g, '[REDACTED_CARD]')
 		.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[REDACTED_EMAIL]');
 }
 
-export function loadAiConfig(storage) {
-	if (!storage || typeof storage.get !== 'function') {
-		return Promise.resolve(Object.assign({}, DEFAULT_AI_CONFIG));
-	}
-	return Promise.resolve(storage.get(AI_CONFIG_KEY))
-		.then(result => Object.assign({}, DEFAULT_AI_CONFIG, (result && result[AI_CONFIG_KEY]) || {}))
-		.catch(() => Object.assign({}, DEFAULT_AI_CONFIG));
+export function loadAiConfig(storage, sessionStorage) {
+	const readLocal = (storage && typeof storage.get === 'function')
+			? Promise.resolve(storage.get(AI_CONFIG_KEY)).then(res => (res && res[AI_CONFIG_KEY]) || {}).catch(() => ({}))
+			: Promise.resolve({}),
+		readSession = (sessionStorage && typeof sessionStorage.get === 'function')
+			? Promise.resolve(sessionStorage.get(AI_SESSION_KEY)).then(res => (res && res[AI_SESSION_KEY]) || '').catch(() => '')
+			: Promise.resolve('');
+	return Promise.all([readLocal, readSession]).then(([localCfg, sessionKey]) => {
+		const merged = Object.assign({}, DEFAULT_AI_CONFIG, localCfg);
+		if (typeof sessionKey === 'string' && sessionKey) {
+			merged.apiKey = sessionKey;
+		}
+		return merged;
+	});
 }
 
-export function saveAiConfig(storage, config) {
-	const sanitized = {
-		provider: (config && config.provider) || 'none',
-		endpoint: (config && typeof config.endpoint === 'string' && config.endpoint.trim()) || DEFAULT_AI_CONFIG.endpoint,
-		model: (config && typeof config.model === 'string' && config.model.trim()) || DEFAULT_AI_CONFIG.model,
-		apiKey: (config && typeof config.apiKey === 'string') ? config.apiKey.trim() : ''
-	};
-	return Promise.resolve(storage.set({ [AI_CONFIG_KEY]: sanitized })).then(() => sanitized);
+export function saveAiConfig(storage, config, sessionStorage) {
+	const provider = (config && config.provider) || 'none',
+		endpoint = (config && typeof config.endpoint === 'string' && config.endpoint.trim()) || DEFAULT_AI_CONFIG.endpoint,
+		model = (config && typeof config.model === 'string' && config.model.trim()) || DEFAULT_AI_CONFIG.model,
+		apiKey = (config && typeof config.apiKey === 'string') ? config.apiKey.trim() : '',
+		persistApiKey = !!(config && config.persistApiKey),
+		confirmExternalSend = (config && typeof config.confirmExternalSend === 'boolean') ? config.confirmExternalSend : true,
+		validation = validateAiEndpoint(provider, endpoint);
+	if (!validation.valid) {
+		return Promise.reject(new Error(validation.error));
+	}
+	{
+		const hasSession = !!(sessionStorage && typeof sessionStorage.set === 'function'),
+			storedLocal = {
+				provider,
+				endpoint,
+				model,
+				apiKey: (persistApiKey || !hasSession) ? apiKey : '',
+				persistApiKey,
+				confirmExternalSend
+			},
+			tasks = [Promise.resolve(storage.set({ [AI_CONFIG_KEY]: storedLocal }))];
+		if (hasSession) {
+			if (apiKey) {
+				tasks.push(Promise.resolve(sessionStorage.set({ [AI_SESSION_KEY]: apiKey })));
+			} else if (typeof sessionStorage.remove === 'function') {
+				tasks.push(Promise.resolve(sessionStorage.remove(AI_SESSION_KEY)));
+			}
+		}
+		return Promise.all(tasks).then(() => Object.assign({}, storedLocal, { apiKey }));
+	}
 }
 
 function callChromeBuiltInAi(systemPrompt, userPrompt) {
@@ -56,48 +132,88 @@ function callChromeBuiltInAi(systemPrompt, userPrompt) {
 	});
 }
 
+function readBoundedResponseText(response, maxBytes) {
+	const contentLength = response.headers && typeof response.headers.get === 'function'
+		? Number(response.headers.get('content-length'))
+		: NaN;
+	if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+		return Promise.reject(new Error(`AI response exceeds ${maxBytes} byte limit`));
+	}
+	if (typeof response.text === 'function') {
+		return response.text().then((text) => {
+			if (text.length > maxBytes) {
+				throw new Error(`AI response exceeds ${maxBytes} byte limit`);
+			}
+			return JSON.parse(text);
+		});
+	}
+	return response.json();
+}
+
 function callOpenAiCompatible(config, systemPrompt, userPrompt, fetchImpl) {
 	const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null),
-		headers = { 'Content-Type': 'application/json' };
+		headers = { 'Content-Type': 'application/json' },
+		validation = validateAiEndpoint(config.provider, config.endpoint),
+		timeoutMs = Number(config.timeoutMs) > 0 ? Number(config.timeoutMs) : DEFAULT_AI_TIMEOUT_MS,
+		maxBytes = Number(config.maxBytes) > 0 ? Number(config.maxBytes) : MAX_AI_RESPONSE_BYTES;
 	if (!doFetch) {
 		return Promise.reject(new Error('Fetch API is unavailable'));
 	}
-	if (!/^https?:\/\//i.test(config.endpoint || '')) {
-		return Promise.reject(new Error('AI endpoint must start with http:// or https://'));
+	if (!validation.valid) {
+		return Promise.reject(new Error(validation.error));
 	}
 	if (config.apiKey) {
 		headers.Authorization = `Bearer ${config.apiKey}`;
 	}
-	return doFetch(config.endpoint, {
-		method: 'POST',
-		headers: headers,
-		body: JSON.stringify({
-			model: config.model || DEFAULT_AI_CONFIG.model,
-			temperature: 0.2,
-			messages: [
-				{ role: 'system', content: systemPrompt },
-				{ role: 'user', content: userPrompt }
-			]
-		})
-	}).then((response) => {
-		if (!response.ok) {
-			throw new Error(`AI endpoint returned HTTP ${response.status}`);
+	{
+		const controller = typeof AbortController === 'function' ? new AbortController() : null,
+			timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null,
+			fetchOpts = {
+				method: 'POST',
+				headers: headers,
+				body: JSON.stringify({
+					model: config.model || DEFAULT_AI_CONFIG.model,
+					temperature: 0.2,
+					messages: [
+						{ role: 'system', content: systemPrompt },
+						{ role: 'user', content: userPrompt }
+					]
+				})
+			};
+		if (controller) {
+			fetchOpts.signal = controller.signal;
 		}
-		return response.json();
-	}).then((data) => {
-		const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-		if (typeof content !== 'string') {
-			throw new Error('Unexpected AI response format');
-		}
-		return content.trim();
-	});
+		return Promise.resolve(doFetch(config.endpoint, fetchOpts)).then((response) => {
+			if (!response.ok) {
+				throw new Error(`AI endpoint returned HTTP ${response.status}`);
+			}
+			return readBoundedResponseText(response, maxBytes);
+		}).then((data) => {
+			const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+			if (typeof content !== 'string') {
+				throw new Error('Unexpected AI response format');
+			}
+			return content.trim();
+		}).finally(() => {
+			if (timer) {
+				clearTimeout(timer);
+			}
+		});
+	}
 }
 
-export function requestAiText(config, systemPrompt, userPrompt, fetchImpl) {
+export function requestAiText(config, systemPrompt, userPrompt, fetchImpl, confirmSend) {
 	const active = Object.assign({}, DEFAULT_AI_CONFIG, config || {}),
-		safeUserPrompt = active.provider === 'openai-compatible' ? redactForAi(userPrompt) : userPrompt;
+		isRemote = (active.provider === 'ollama' || active.provider === 'openai-compatible') && !isLoopbackUrl(active.endpoint),
+		safeUserPrompt = isRemote ? redactForAi(userPrompt) : userPrompt;
 	if (!active.provider || active.provider === 'none') {
 		return Promise.reject(new Error('AI provider is disabled'));
+	}
+	if (isRemote && active.confirmExternalSend && typeof confirmSend === 'function') {
+		const preview = safeUserPrompt.length > 500 ? `${safeUserPrompt.slice(0, 500)}…` : safeUserPrompt;
+		if (!confirmSend(`Send redacted data to ${active.endpoint}?\n\nPreview:\n${preview}`)) {
+			return Promise.reject(new Error('External AI request cancelled by user'));
+		}
 	}
 	if (active.provider === 'chrome') {
 		return callChromeBuiltInAi(systemPrompt, safeUserPrompt);
@@ -108,8 +224,8 @@ export function requestAiText(config, systemPrompt, userPrompt, fetchImpl) {
 	return Promise.reject(new Error(`Unsupported AI provider: ${active.provider}`));
 }
 
-export function requestAiJson(config, systemPrompt, userPrompt, fetchImpl) {
-	return requestAiText(config, systemPrompt, userPrompt, fetchImpl).then((text) => {
+export function requestAiJson(config, systemPrompt, userPrompt, fetchImpl, confirmSend) {
+	return requestAiText(config, systemPrompt, userPrompt, fetchImpl, confirmSend).then((text) => {
 		const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
 		return JSON.parse(cleaned);
 	});

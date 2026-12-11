@@ -212,7 +212,9 @@
 				</div>
 				<div><label>Endpoint: <input type="text" role="ai-endpoint" placeholder="http://localhost:11434/v1/chat/completions" /></label></div>
 				<div><label>Model: <input type="text" role="ai-model" placeholder="llama3.2" /></label></div>
-				<div><label>API Key (optional, stored locally only): <input type="password" role="ai-api-key" /></label></div>
+				<div><label>API Key (session-only by default): <input type="password" role="ai-api-key" /></label></div>
+				<div><label><input type="checkbox" role="ai-persist-key" /> Remember API key across browser restarts (stored locally)</label></div>
+				<div><label><input type="checkbox" role="ai-confirm-send" checked="checked" /> Preview &amp; confirm redacted payload before remote AI calls</label></div>
 				<div><button role="ai-save">Save AI Settings</button> <span role="ai-status" class="session-log-status"></span></div>
 			</form>
 		</details>

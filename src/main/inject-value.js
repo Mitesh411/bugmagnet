@@ -1,13 +1,13 @@
-import { injectValueToActiveElement } from '../lib/inject-value-to-active-element.js';
+import { injectValueWithResult } from '../lib/inject-value-to-active-element.js';
 
 const listener = function (request, sender, sendResponse) {
 	chrome.runtime.onMessage.removeListener(listener);
-	let field;
+	let result;
 	try {
-		field = injectValueToActiveElement(request);
+		result = injectValueWithResult(request);
 	} finally {
-		// Report which field received the value, for the session log.
-		sendResponse(field || null);
+		// Report which field received the value (and resolved value for fieldBoundary), for the session log.
+		sendResponse(result || null);
 	}
 };
 chrome.runtime.onMessage.addListener(listener);

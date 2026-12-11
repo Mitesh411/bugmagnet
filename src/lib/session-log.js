@@ -134,13 +134,48 @@ function describeValidation(field) {
 	return field.validationMessage ? `invalid (${field.validationMessage})` : 'invalid';
 }
 
+function stripControlChars(input) {
+	let out = '';
+	for (let i = 0; i < input.length; i++) {
+		const code = input.charCodeAt(i);
+		if (code >= 0x20 && code !== 0x7F) {
+			out += input[i];
+		}
+	}
+	return out;
+}
+
+function markdownCodeSpan(value, maxLength) {
+	let text = stripControlChars(
+		String(value === undefined || value === null ? '' : value)
+			.replace(/\r?\n/g, '\\n')
+			.replace(/\t/g, '\\t')
+	);
+	if (maxLength && text.length > maxLength) {
+		text = `${text.substring(0, maxLength)}…`;
+	}
+	const runs = text.match(/`+/g),
+		longest = runs ? runs.reduce((max, run) => Math.max(max, run.length), 0) : 0,
+		fence = '`'.repeat(longest + 1),
+		needsPad = text.startsWith('`') || text.endsWith('`');
+	return needsPad ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`;
+}
+
+function markdownInline(value) {
+	return markdownCell(value)
+		.replace(/\[/g, '\\[')
+		.replace(/\]/g, '\\]')
+		.replace(/\*/g, '\\*')
+		.replace(/_/g, '\\_');
+}
+
 export function sessionLogToBugReport(entries, generatedAt) {
 	const pages = Array.from(new Set(entries.map(e => e.pageUrl).filter(Boolean))),
 		lines = [
 			'## Bug Report (Bug Magnet Exploratory Session)',
 			'',
 			`- **Generated:** ${(generatedAt || new Date()).toISOString()}`,
-			`- **Pages tested:** ${pages.length ? pages.join(', ') : 'N/A'}`,
+			`- **Pages tested:** ${pages.length ? pages.map(p => markdownCodeSpan(p)).join(', ') : 'N/A'}`,
 			`- **Inputs recorded:** ${entries.length}`,
 			''
 		];
@@ -154,24 +189,24 @@ export function sessionLogToBugReport(entries, generatedAt) {
 		const stepParts = [],
 			fieldText = describeFieldText(e.field),
 			validation = describeValidation(e.field),
-			preview = markdownCell(e.value, 120) + (e.valueLength > 120 ? ` (${e.valueLength} chars)` : '');
+			valueSpan = markdownCodeSpan(e.value, 120) + (e.valueLength > 120 ? ` (${e.valueLength} chars)` : '');
 		if (e.pageUrl && e.pageUrl !== lastPage) {
-			stepParts.push(`On \`${e.pageUrl}\`,`);
+			stepParts.push(`On ${markdownCodeSpan(e.pageUrl)},`);
 			lastPage = e.pageUrl;
 		}
-		stepParts.push(`${e.mode || 'inject'} **${markdownCell(e.menu)}**`);
+		stepParts.push(`${markdownInline(e.mode || 'inject')} **${markdownInline(e.menu)}**`);
 		if (fieldText) {
-			stepParts.push(`into \`${fieldText}\``);
+			stepParts.push(`into ${markdownCodeSpan(fieldText)}`);
 		}
 		if (e.field && e.field.selector) {
-			stepParts.push(`(selector: \`${e.field.selector}\`)`);
+			stepParts.push(`(selector: ${markdownCodeSpan(e.field.selector)})`);
 		}
-		stepParts.push(`with value \`${preview}\``);
+		stepParts.push(`with value ${valueSpan}`);
 		if (validation) {
-			stepParts.push(`[validation: ${markdownCell(validation)}]`);
+			stepParts.push(`[validation: ${markdownInline(validation)}]`);
 		}
 		if (e.note) {
-			stepParts.push(`— Note: ${markdownCell(e.note)}`);
+			stepParts.push(`— Note: ${markdownInline(e.note)}`);
 		}
 		lines.push(`${index + 1}. ${stepParts.join(' ')}`);
 	});
