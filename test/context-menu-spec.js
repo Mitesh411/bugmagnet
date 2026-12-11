@@ -74,6 +74,29 @@ describe('ContextMenu', () => {
 				second: 'xyz'
 			}, menuBuilder, fakeRoot, jasmine.any(Function)]);
 		});
+		it('includes the AI red-teaming pack by default and hides it when skipAiRedTeam is set', async () => {
+			const aiConfig = {'AI / LLM Red-Teaming': {'Direct': 'probe'}};
+			underTest = new ContextMenu(standardConfig, browserInterface, menuBuilder, processMenuObject, false, null, aiConfig);
+			browserInterface.getOptionsAsync.and.returnValue(Promise.resolve({}));
+			await underTest.init();
+			expect(processMenuObject.calls.count()).toBe(2);
+			expect(processMenuObject.calls.argsFor(1)).toEqual([aiConfig, menuBuilder, fakeRoot, jasmine.any(Function)]);
+
+			processMenuObject.calls.reset();
+			browserInterface.getOptionsAsync.and.returnValue(Promise.resolve({skipAiRedTeam: true}));
+			await underTest.init();
+			expect(processMenuObject.calls.count()).toBe(1);
+			expect(processMenuObject.calls.argsFor(0)).toEqual([standardConfig, menuBuilder, fakeRoot, jasmine.any(Function)]);
+		});
+		it('filters hidden standard category packs when hiddenCategories is set', async () => {
+			const multiStandard = {Lorems: 'a', Names: 'b', Numbers: 'c'};
+			underTest = new ContextMenu(multiStandard, browserInterface, menuBuilder, processMenuObject);
+			browserInterface.getOptionsAsync.and.returnValue(Promise.resolve({
+				hiddenCategories: ['Names']
+			}));
+			await underTest.init();
+			expect(processMenuObject.calls.argsFor(0)[0]).toEqual({Lorems: 'a', Numbers: 'c'});
+		});
 	});
 	describe('sync storage listener', () => {
 		let listener, validChange, newRoot;
@@ -188,6 +211,42 @@ describe('ContextMenu', () => {
 		it('sends objects directly after the script executes', async () => {
 			await clickHandler(1, {a: 'b'});
 			expect(browserInterface.sendMessage).toHaveBeenCalledWith(1, {a: 'b'});
+		});
+		it('passes frameId to executeScript and sendMessage for cross-origin iframes', async () => {
+			await clickHandler(1, '4242', {title: 'Visa', pageUrl: 'https://shop.example', frameUrl: 'https://js.stripe.com', frameId: 99});
+			expect(browserInterface.executeScript).toHaveBeenCalledWith(1, 'inject-value.js', 99);
+			expect(browserInterface.sendMessage).toHaveBeenCalledWith(1, {_type: 'literal', value: '4242'}, 99);
+		});
+	});
+	describe('MV3 cold-wake hydration and mode persistence', () => {
+		it('hydrates handlers and restores persisted mode without calling removeAll', async () => {
+			browserInterface.getOptionsAsync.and.returnValue(Promise.resolve({}));
+			browserInterface.getModeAsync = jasmine.createSpy('getModeAsync').and.returnValue(Promise.resolve('copy'));
+			browserInterface.copyToClipboard = jasmine.createSpy('copyToClipboard').and.returnValue(Promise.resolve());
+			menuBuilder.setCreateMenus = jasmine.createSpy('setCreateMenus');
+			menuBuilder.resetState = jasmine.createSpy('resetState');
+			menuBuilder.whenReady = jasmine.createSpy('whenReady').and.callFake(p => p);
+			underTest = new ContextMenu(standardConfig, browserInterface, menuBuilder, processMenuObject, false);
+			await underTest.hydrate();
+			expect(menuBuilder.removeAll).not.toHaveBeenCalled();
+			expect(menuBuilder.setCreateMenus).toHaveBeenCalledWith(false);
+			expect(menuBuilder.setCreateMenus).toHaveBeenCalledWith(true);
+			const clickHandler = processMenuObject.calls.argsFor(0)[3];
+			await clickHandler(3, 'hello', {title: 'Test'});
+			expect(browserInterface.copyToClipboard).toHaveBeenCalledWith('hello');
+			expect(browserInterface.executeScript).not.toHaveBeenCalled();
+		});
+		it('persists mode changes and exposes Copy to clipboard even when pasteSupported is false', async () => {
+			browserInterface.getOptionsAsync.and.returnValue(Promise.resolve({}));
+			browserInterface.saveMode = jasmine.createSpy('saveMode').and.returnValue(Promise.resolve());
+			browserInterface.requestPermissions = jasmine.createSpy('requestPermissions').and.returnValue(Promise.resolve());
+			underTest = new ContextMenu(standardConfig, browserInterface, menuBuilder, processMenuObject, false);
+			await underTest.init();
+			const copyChoiceCall = menuBuilder.choice.calls.allArgs().find(args => args[0] === 'Copy to clipboard');
+			expect(copyChoiceCall).toBeDefined();
+			await copyChoiceCall[2]();
+			expect(browserInterface.requestPermissions).toHaveBeenCalledWith(['clipboardWrite']);
+			expect(browserInterface.saveMode).toHaveBeenCalledWith('copy');
 		});
 	});
 	describe('session log', () => {

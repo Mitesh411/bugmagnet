@@ -41,7 +41,7 @@ describe('injectValueToAciveElement', () => {
 	it('dispatches input event on input', () => {
 		const spy = jasmine.createSpy('input');
 		input.focus();
-		input.onchange = spy;
+		input.oninput = spy;
 		injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'});
 		expect(spy).toHaveBeenCalled();
 	});
@@ -61,9 +61,23 @@ describe('injectValueToAciveElement', () => {
 	it('dispatches input event on textarea', () => {
 		const spy = jasmine.createSpy('input');
 		textArea.focus();
-		textArea.onchange = spy;
+		textArea.oninput = spy;
 		injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'});
 		expect(spy).toHaveBeenCalled();
+	});
+	it('allows injecting an empty string to clear a field', () => {
+		input.focus();
+		const described = injectValueToActiveElement({'_type': 'literal', 'value': ''});
+		expect(input.value).toBe('');
+		expect(described).toEqual(jasmine.objectContaining({ tag: 'input' }));
+	});
+	it('injects field-aware boundary values using element constraints', () => {
+		input.setAttribute('maxlength', '5');
+		input.focus();
+		injectValueToActiveElement({'_type': 'fieldBoundary', 'boundary': 'maxLength'});
+		expect(input.value).toBe('aaaaa');
+		injectValueToActiveElement({'_type': 'fieldBoundary', 'boundary': 'maxLengthPlusOne'});
+		expect(input.value).toBe('aaaaaa');
 	});
 	it('sets the contenteditable div inner text if a contenteditable div is in focus', () => {
 		contentEditable.focus();
@@ -175,19 +189,33 @@ describe('injectValueToAciveElement', () => {
 		});
 		it('describes the field, noting that it is in a shadow root', () => {
 			shadowInput.focus();
-			expect(injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'})).toEqual({
-				tag: 'input', type: 'email', name: 'inner-name', id: 'inner', label: 'Inner name', inShadowDom: true
-			});
+			expect(injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'})).toEqual(jasmine.objectContaining({
+				tag: 'input', type: 'email', name: 'inner-name', id: 'inner', label: 'Inner name',
+				selector: '#inner', valid: false, inShadowDom: true
+			}));
 		});
 	});
 	describe('field description', () => {
 		it('describes the field that received the value', () => {
 			input.setAttribute('name', 'city');
 			input.setAttribute('placeholder', 'Your city');
+			input.setAttribute('data-testid', 'city-input');
+			input.setAttribute('maxlength', '50');
+			input.setAttribute('pattern', '[a-z]+');
 			input.focus();
 			expect(injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'})).toEqual({
-				tag: 'input', type: 'text', name: 'city', id: '', label: 'Your city', inShadowDom: false
+				tag: 'input', type: 'text', name: 'city', id: '', label: 'Your city',
+				placeholder: 'Your city', role: '', testId: 'city-input',
+				selector: '[data-testid="city-input"]', maxLength: 50, pattern: '[a-z]+',
+				valid: true, validationMessage: '', inShadowDom: false
 			});
+		});
+		it('captures constraint validation failure right after injection', () => {
+			input.setAttribute('pattern', '[0-9]+');
+			input.focus();
+			const described = injectValueToActiveElement({'_type': 'literal', 'value': 'abc'});
+			expect(described.valid).toBe(false);
+			expect(described.validationMessage.length).toBeGreaterThan(0);
 		});
 		it('returns nothing when no editable element has focus', () => {
 			expect(injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'})).toBeUndefined();

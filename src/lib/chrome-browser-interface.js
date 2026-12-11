@@ -1,12 +1,89 @@
+import { loadAiConfig } from './ai-provider.js';
+
+export const OPERATIONAL_MODE_KEY = 'operationalMode';
+
+function storageCall(area, method, arg) {
+	return new Promise((resolve, reject) => {
+		try {
+			const maybePromise = area[method](arg, (result) => {
+				if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.lastError) {
+					reject(new Error(chrome.runtime.lastError.message));
+				} else {
+					resolve(result);
+				}
+			});
+			if (maybePromise && typeof maybePromise.then === 'function') {
+				maybePromise.then(resolve, reject);
+			}
+		} catch (e) {
+			reject(e);
+		}
+	});
+}
+
 export function ChromeBrowserInterface(chrome) {
-	const instance = this;
+	const instance = this,
+		hasLocal = !!(chrome.storage && chrome.storage.local),
+		resolveTargetTab = function (tabId) {
+			if (typeof tabId === 'number') {
+				return Promise.resolve(tabId);
+			}
+			return chrome.tabs.query({ active: true, currentWindow: true })
+				.then(tabs => (tabs && tabs[0] ? tabs[0].id : null));
+		};
+	// Store large custom menu configs in storage.local (10 MB+) to avoid storage.sync's
+	// 8 KB per-item quota cliff, while keeping lightweight flags in storage.sync.
 	instance.saveOptions = function (options) {
-		chrome.storage.sync.set(options);
+		const source = options || {},
+			syncOptions = {},
+			tasks = [];
+		Object.keys(source).forEach((key) => {
+			if (key !== 'additionalMenus') {
+				syncOptions[key] = source[key];
+			}
+		});
+		if (hasLocal && Object.prototype.hasOwnProperty.call(source, 'additionalMenus')) {
+			tasks.push(storageCall(chrome.storage.local, 'set', { additionalMenus: source.additionalMenus }));
+			if (chrome.storage.sync && typeof chrome.storage.sync.remove === 'function') {
+				tasks.push(storageCall(chrome.storage.sync, 'remove', 'additionalMenus').catch(() => {}));
+			}
+		} else if (Object.prototype.hasOwnProperty.call(source, 'additionalMenus')) {
+			syncOptions.additionalMenus = source.additionalMenus;
+		}
+		if (Object.keys(syncOptions).length) {
+			tasks.push(storageCall(chrome.storage.sync, 'set', syncOptions));
+		}
+		return Promise.all(tasks);
 	};
 	instance.getOptionsAsync = function () {
-		return new Promise((resolve) => {
-			chrome.storage.sync.get(null, resolve);
+		const syncRead = storageCall(chrome.storage.sync, 'get', null).then(res => res || {}),
+			localRead = hasLocal
+				? storageCall(chrome.storage.local, 'get', 'additionalMenus').then(res => res || {}).catch(() => ({}))
+				: Promise.resolve({});
+		return Promise.all([syncRead, localRead]).then(([syncOpts, localOpts]) => {
+			const merged = Object.assign({}, syncOpts);
+			if (Array.isArray(localOpts.additionalMenus)) {
+				merged.additionalMenus = localOpts.additionalMenus;
+			}
+			return merged;
 		});
+	};
+	instance.saveMode = function (mode) {
+		if (!hasLocal) {
+			return Promise.resolve();
+		}
+		return storageCall(chrome.storage.local, 'set', { [OPERATIONAL_MODE_KEY]: mode });
+	};
+	instance.getModeAsync = function () {
+		if (!hasLocal) {
+			return Promise.resolve(null);
+		}
+		return storageCall(chrome.storage.local, 'get', OPERATIONAL_MODE_KEY)
+			.then(result => (result && result[OPERATIONAL_MODE_KEY]) || null)
+			.catch(() => null);
+	};
+	instance.getAiConfigAsync = function () {
+		return loadAiConfig(hasLocal ? chrome.storage.local : null);
 	};
 	instance.openSettings = function () {
 		if (chrome.runtime.openOptionsPage) {
@@ -20,9 +97,9 @@ export function ChromeBrowserInterface(chrome) {
 	};
 	instance.addStorageListener = function (listener) {
 		chrome.storage.onChanged.addListener((changes, areaName) => {
-			if (areaName === 'sync') {
+			if (areaName === 'sync' || (areaName === 'local' && changes && Object.prototype.hasOwnProperty.call(changes, 'additionalMenus'))) {
 				listener(changes);
-			};
+			}
 		});
 	};
 	instance.getRemoteFile = function (url) {
@@ -50,13 +127,19 @@ export function ChromeBrowserInterface(chrome) {
 			oFReader.readAsText(fileInfo, 'UTF-8');
 		});
 	};
-	instance.executeScript = function (tabId, source) {
+	instance.executeScript = function (tabId, source, frameId) {
+		const target = typeof frameId === 'number'
+			? { tabId: tabId, frameIds: [frameId] }
+			: { tabId: tabId };
 		return chrome.scripting.executeScript({
-			target: { tabId: tabId },
+			target: target,
 			files: [source]
 		});
 	};
-	instance.sendMessage = function (tabId, message) {
+	instance.sendMessage = function (tabId, message, frameId) {
+		if (typeof frameId === 'number') {
+			return chrome.tabs.sendMessage(tabId, message, { frameId: frameId });
+		}
 		return chrome.tabs.sendMessage(tabId, message);
 	};
 
@@ -79,14 +162,18 @@ export function ChromeBrowserInterface(chrome) {
 	instance.removePermissions = function (permissionsArray) {
 		return new Promise((resolve) => chrome.permissions.remove({permissions: permissionsArray}, resolve));
 	};
-	instance.copyToClipboard = function (text) {
-		// In Manifest V3, we need to use navigator.clipboard in a content script context
-		// Since this is called from background, we inject into the active tab
-		return chrome.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
-			if (tabs[0]) {
-				return chrome.scripting.executeScript({
-					target: { tabId: tabs[0].id },
-					func: (textToCopy) => {
+	instance.copyToClipboard = function (text, tabId, frameId) {
+		return resolveTargetTab(tabId).then((resolvedTabId) => {
+			if (typeof resolvedTabId !== 'number') {
+				return;
+			}
+			const target = typeof frameId === 'number'
+				? { tabId: resolvedTabId, frameIds: [frameId] }
+				: { tabId: resolvedTabId };
+			return chrome.scripting.executeScript({
+				target: target,
+				func: (textToCopy) => {
+					const fallbackCopy = function () {
 						const handler = function (e) {
 							e.clipboardData.setData('text/plain', textToCopy);
 							e.preventDefault();
@@ -94,21 +181,39 @@ export function ChromeBrowserInterface(chrome) {
 						document.addEventListener('copy', handler);
 						document.execCommand('copy');
 						document.removeEventListener('copy', handler);
-					},
-					args: [text]
-				});
-			}
+					};
+					if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+						return navigator.clipboard.writeText(textToCopy).catch(fallbackCopy);
+					}
+					fallbackCopy();
+				},
+				args: [text]
+			});
 		});
 	};
-	instance.showMessage = function (text) {
-		chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-			if (tabs[0]) {
-				chrome.scripting.executeScript({
-					target: { tabId: tabs[0].id },
-					func: (message) => alert(message),
-					args: [text]
-				});
+	// Non-intrusive, self-dismissing Shadow DOM toast instead of page-blocking alert().
+	instance.showMessage = function (text, tabId) {
+		return resolveTargetTab(tabId).then((resolvedTabId) => {
+			if (typeof resolvedTabId !== 'number') {
+				return;
 			}
+			return chrome.scripting.executeScript({
+				target: { tabId: resolvedTabId },
+				func: (message) => {
+					const host = document.createElement('div'),
+						shadow = host.attachShadow({ mode: 'open' }),
+						toast = document.createElement('div');
+					host.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:2147483647;pointer-events:none;';
+					toast.setAttribute('role', 'status');
+					toast.setAttribute('aria-live', 'polite');
+					toast.textContent = `Bug Magnet: ${message}`;
+					toast.style.cssText = 'background:#1f2937;color:#fff;padding:10px 14px;border-radius:6px;font:13px/1.4 system-ui,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,0.25);max-width:320px;';
+					shadow.appendChild(toast);
+					(document.body || document.documentElement).appendChild(host);
+					setTimeout(() => host.remove(), 3500);
+				},
+				args: [text]
+			});
 		});
 	};
 };

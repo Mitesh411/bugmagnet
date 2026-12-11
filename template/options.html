@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <title>BugMagnet Extension Options</title>
   <style>
-		body: { padding: 10px;  }
+		body { padding: 10px; }
 		.file-selector {
 			display: none;
 		}
@@ -50,6 +50,45 @@
 		[role="main-screen"] div {
 			margin-bottom: 10px;
 		}
+		.category-packs {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(140px, 1fr));
+			gap: 4px 12px;
+			margin-top: 6px;
+		}
+		.session-log-entries {
+			max-height: 180px;
+			overflow-y: auto;
+			margin-top: 8px;
+		}
+		.session-log-entry {
+			margin-bottom: 6px;
+			font-size: 12px;
+		}
+		.session-log-entry input {
+			width: 95%;
+			margin-top: 2px;
+		}
+		.session-log-status {
+			color: green;
+			font-size: 12px;
+		}
+		.copilot-output {
+			background: #f5f5f5;
+			border: 1px solid #ddd;
+			padding: 8px;
+			max-height: 220px;
+			overflow: auto;
+			white-space: pre-wrap;
+			font-size: 12px;
+		}
+		.copilot-controls {
+			margin-top: 8px;
+		}
+		.copilot-controls input {
+			width: 95%;
+			margin-bottom: 6px;
+		}
 		
   </style>
 </head>
@@ -59,13 +98,19 @@
 		<div role="main-screen">
 			<div>
 				<form action="#">
-				<label><input type="checkbox" role="option-skipStandard"> Hide standard menus</label>
+				<div><label><input type="checkbox" role="option-skipStandard"> Hide standard menus</label></div>
+				<div><label><input type="checkbox" role="option-skipAiRedTeam" checked="checked"> Include AI / LLM Red-Teaming &amp; Safety menus</label></div>
+				<details>
+					<summary>Select standard category packs</summary>
+					<div role="category-pack-list" class="category-packs"></div>
+				</details>
 				</form>
 			</div>
 			<div>
 				<form action="#">
 					<button role="add">Add Configuration File</button>
 					<button role="close">Close</button>
+					<a href="https://bugmagnet.org/customising.html" target="_blank" rel="noopener noreferrer">Custom config guide</a>
 				</form>
 			</div>
 			<div role="no-custom">
@@ -82,7 +127,7 @@
 							<tr role="template">
 								<td role="name"></td>
 								<td role="source" class="sourceCell"></td>
-								<td><button role="remove">Remove</button></td>
+								<td><button role="refresh">Refresh</button> <button role="remove">Remove</button></td>
 							</tr>
 						</tbody>
 					</table>
@@ -128,12 +173,49 @@
 				<label><input type="checkbox" role="session-log-enabled"> Record each value I use (time, page, field and value), stored only in this browser</label>
 			</div>
 			<p role="session-log-count"></p>
+			<p role="session-log-status" class="session-log-status"></p>
 			<div>
+				<button role="session-log-copy-bug-report">Copy Bug Report</button>
+				<button role="session-log-export-playwright">Export Playwright</button>
+				<button role="session-log-export-cypress">Export Cypress</button>
 				<button role="session-log-export-md">Export Markdown</button>
 				<button role="session-log-export-csv">Export CSV</button>
 				<button role="session-log-clear">Clear log</button>
 			</div>
+			<div role="session-log-entries" class="session-log-entries"></div>
+			<div class="copilot-controls">
+				<h4>AI Session Copilot</h4>
+				<input type="text" role="session-log-observation" placeholder="Optional observed bug / actual result..." />
+				<div>
+					<button role="session-log-copilot-bug">Copilot: Draft Bug Report</button>
+					<button role="session-log-copilot-test">Copilot: Refine Playwright Test</button>
+					<button role="session-log-copilot-gaps">Copilot: Coverage Gap Coach</button>
+					<button role="session-log-copilot-copy">Copy Output</button>
+				</div>
+				<pre role="session-log-copilot-output" class="copilot-output"></pre>
+			</div>
 		</form>
+	</div>
+	<div id="ai-settings">
+		<details>
+			<summary>AI Assistant Settings (Opt-In, Local-First)</summary>
+			<form action="#">
+				<div>
+					<label>Provider:
+						<select role="ai-provider">
+							<option value="none">Off (Deterministic Local Mode)</option>
+							<option value="chrome">Chrome Built-in AI (On-Device)</option>
+							<option value="ollama">Local Ollama / LM Studio</option>
+							<option value="openai-compatible">BYOK OpenAI-Compatible Endpoint</option>
+						</select>
+					</label>
+				</div>
+				<div><label>Endpoint: <input type="text" role="ai-endpoint" placeholder="http://localhost:11434/v1/chat/completions" /></label></div>
+				<div><label>Model: <input type="text" role="ai-model" placeholder="llama3.2" /></label></div>
+				<div><label>API Key (optional, stored locally only): <input type="password" role="ai-api-key" /></label></div>
+				<div><button role="ai-save">Save AI Settings</button> <span role="ai-status" class="session-log-status"></span></div>
+			</form>
+		</details>
 	</div>
 
   <script src="options.js"></script>

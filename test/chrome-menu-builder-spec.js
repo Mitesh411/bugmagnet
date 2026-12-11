@@ -78,6 +78,32 @@ describe('BugMagnet.ChromeMenuBuilder', () => {
 			clickHandler({menuItemId: result}, {id: 5});
 			expect(onClick).toHaveBeenCalledWith(5, undefined, jasmine.any(Object));
 		});
+		it('forwards frameId when present for cross-origin iframe targeting', () => {
+			const onClick = jasmine.createSpy('click'),
+				result = underTest.menuItem('test me', 'root', onClick, 'some value');
+			clickHandler({menuItemId: result, pageUrl: 'https://example.com', frameUrl: 'https://js.stripe.com/frame', frameId: 42}, {id: 5});
+			expect(onClick).toHaveBeenCalledWith(5, 'some value', {
+				title: 'test me',
+				pageUrl: 'https://example.com',
+				frameUrl: 'https://js.stripe.com/frame',
+				frameId: 42
+			});
+		});
+		it('queues cold-wake clicks until whenReady resolves instead of dropping them', async () => {
+			let resolveReady;
+			const onClick = jasmine.createSpy('click');
+			underTest.whenReady(new Promise(resolve => resolveReady = resolve));
+			// Click arrives before hydration registers menu-0
+			clickHandler({menuItemId: 'menu-0', pageUrl: 'https://example.com'}, {id: 7});
+			expect(onClick).not.toHaveBeenCalled();
+			underTest.setCreateMenus(false);
+			underTest.menuItem('hydrated item', 'root', onClick, 'hydrated-val');
+			underTest.setCreateMenus(true);
+			resolveReady();
+			await new Promise(resolve => setTimeout(resolve, 10));
+			expect(chrome.contextMenus.create).not.toHaveBeenCalled();
+			expect(onClick).toHaveBeenCalledWith(7, 'hydrated-val', jasmine.objectContaining({title: 'hydrated item'}));
+		});
 	});
 });
 

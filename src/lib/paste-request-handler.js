@@ -1,6 +1,11 @@
 import { copyRequestHandler } from './copy-request-handler.js';
 
-export function pasteRequestHandler(browserInterface, tabId, request) {
-	return copyRequestHandler(browserInterface, tabId, request)
-		.then(() => browserInterface.executeScript(tabId, 'paste.js'));
+export function pasteRequestHandler(browserInterface, tabId, request, frameId) {
+	const hasFrame = typeof frameId === 'number';
+	return copyRequestHandler(browserInterface, tabId, request, frameId)
+		.then(() => (
+			hasFrame
+				? browserInterface.executeScript(tabId, 'paste.js', frameId)
+				: browserInterface.executeScript(tabId, 'paste.js')
+		));
 }
