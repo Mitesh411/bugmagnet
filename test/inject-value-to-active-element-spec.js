@@ -217,6 +217,13 @@ describe('injectValueToAciveElement', () => {
 			expect(described.valid).toBe(false);
 			expect(described.validationMessage.length).toBeGreaterThan(0);
 		});
+		it('escapes React useId() and special-character IDs as valid CSS attribute selectors (BUG-06)', () => {
+			input.id = ':r1:';
+			input.focus();
+			const described = injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'});
+			expect(described.selector).toBe('[id=":r1:"]');
+			expect(document.querySelector(described.selector)).toBe(input);
+		});
 		it('returns nothing when no editable element has focus', () => {
 			expect(injectValueToActiveElement({'_type': 'literal', 'value': 'xyz'})).toBeUndefined();
 		});

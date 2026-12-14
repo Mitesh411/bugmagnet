@@ -238,6 +238,17 @@ function commentLine(text) {
 	return String(text || '').replace(/\r?\n/g, ' ');
 }
 
+function escapeCssAttr(value) {
+	return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function formatIdCssSelector(id) {
+	if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) {
+		return `#${id}`;
+	}
+	return `[id="${escapeCssAttr(id)}"]`;
+}
+
 function playwrightLocator(field) {
 	if (!field) {
 		return null;
@@ -255,10 +266,10 @@ function playwrightLocator(field) {
 		return `page.locator(${JSON.stringify(field.selector)})`;
 	}
 	if (field.id) {
-		return `page.locator(${JSON.stringify(`#${field.id}`)})`;
+		return `page.locator(${JSON.stringify(formatIdCssSelector(field.id))})`;
 	}
 	if (field.name) {
-		return `page.locator(${JSON.stringify(`${field.tag || 'input'}[name="${field.name}"]`)})`;
+		return `page.locator(${JSON.stringify(`${field.tag || 'input'}[name="${escapeCssAttr(field.name)}"]`)})`;
 	}
 	return field.tag ? `page.locator(${JSON.stringify(field.tag)})` : null;
 }
@@ -304,13 +315,13 @@ function cypressSelector(field) {
 		return field.selector;
 	}
 	if (field.testId) {
-		return `[data-testid="${field.testId}"]`;
+		return `[data-testid="${escapeCssAttr(field.testId)}"]`;
 	}
 	if (field.id) {
-		return `#${field.id}`;
+		return formatIdCssSelector(field.id);
 	}
 	if (field.name) {
-		return `${field.tag || 'input'}[name="${field.name}"]`;
+		return `${field.tag || 'input'}[name="${escapeCssAttr(field.name)}"]`;
 	}
 	return field.tag || null;
 }

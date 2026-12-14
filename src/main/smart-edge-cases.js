@@ -1,19 +1,8 @@
 import { applyTextToElement, findDeepActiveElement } from '../lib/dom-injection.js';
+import { describeField } from '../lib/inject-value-to-active-element.js';
 import { edgeCasesToCustomPack, extractFieldSchema } from '../lib/field-schema.js';
+import { createSmartPickerListener } from '../lib/smart-picker-listener.js';
 
-const listener = function (request, sender, sendResponse) {
-	if (!request || !request.action) {
-		return;
-	}
-	if (request.action === 'extractSchema') {
-		lastTarget = findDeepActiveElement(document);
-		sendResponse(extractFieldSchema(lastTarget));
-	} else if (request.action === 'showPicker') {
-		chrome.runtime.onMessage.removeListener(listener);
-		renderPicker(request.schema, request.cases, request.source);
-		sendResponse({ shown: true });
-	}
-};
 let lastTarget = null,
 	activeHost = null;
 
@@ -54,10 +43,19 @@ function renderPicker(schema, cases, source) {
 		btn.textContent = `[${item.category}] ${item.label}`;
 		btn.title = item.value;
 		btn.addEventListener('click', () => {
-			if (lastTarget && typeof lastTarget.focus === 'function') {
-				lastTarget.focus();
+			const target = lastTarget || findDeepActiveElement(document);
+			if (target && typeof target.focus === 'function') {
+				target.focus();
 			}
-			applyTextToElement(lastTarget || findDeepActiveElement(document), item.value);
+			if (applyTextToElement(target, item.value) && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+				chrome.runtime.sendMessage({
+					action: 'recordSmartInjection',
+					menu: `Smart Edge Cases: ${item.label}`,
+					value: item.value,
+					field: describeField(target),
+					pageUrl: window.location.href
+				});
+			}
 			removeExistingPicker();
 		});
 		list.appendChild(btn);
@@ -95,4 +93,13 @@ function renderPicker(schema, cases, source) {
 	(document.body || document.documentElement).appendChild(host);
 }
 
-chrome.runtime.onMessage.addListener(listener);
+const pickerSession = createSmartPickerListener({
+	extract: () => {
+		lastTarget = findDeepActiveElement(document);
+		return extractFieldSchema(lastTarget);
+	},
+	render: renderPicker,
+	remove: fn => chrome.runtime.onMessage.removeListener(fn)
+});
+
+chrome.runtime.onMessage.addListener(pickerSession.listener);

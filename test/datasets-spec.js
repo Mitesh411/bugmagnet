@@ -1,5 +1,7 @@
 import standardConfig from '../template/config.json';
 import aiRedTeamConfig from '../template/ai-redteam-config.json';
+import pkg from '../package.json';
+import manifest from '../template/manifest.json';
 import { getRequestValue } from '../src/lib/get-request-value.js';
 import { STANDARD_CATEGORIES } from '../src/lib/standard-categories.js';
 
@@ -41,6 +43,9 @@ describe('Built-in datasets', () => {
 		});
 		it('keeps STANDARD_CATEGORIES in sync with template/config.json top-level keys', () => {
 			expect(STANDARD_CATEGORIES).toEqual(Object.keys(standardConfig));
+		});
+		it('keeps package.json and template/manifest.json versions synchronized', () => {
+			expect(pkg.version).toBe(manifest.version);
 		});
 	});
 });

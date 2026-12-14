@@ -14,6 +14,13 @@ function escapeAttrValue(value) {
 	return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
+export function formatIdSelector(id) {
+	if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) {
+		return `#${id}`;
+	}
+	return `[id="${escapeAttrValue(id)}"]`;
+}
+
 function selectorFor(element) {
 	const tag = element.tagName.toLowerCase(),
 		testIdAttr = ['data-testid', 'data-test', 'data-cy'].find(attr => element.getAttribute(attr)),
@@ -23,7 +30,7 @@ function selectorFor(element) {
 		return `[${testIdAttr}="${escapeAttrValue(element.getAttribute(testIdAttr))}"]`;
 	}
 	if (element.id) {
-		return `#${element.id}`;
+		return formatIdSelector(element.id);
 	}
 	if (name) {
 		return `${tag}[name="${escapeAttrValue(name)}"]`;

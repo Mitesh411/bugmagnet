@@ -5,6 +5,7 @@ import {
 	generateDeterministicFieldEdgeCases,
 	generateFieldEdgeCases
 } from '../src/lib/smart-field-edge-cases.js';
+import { createSmartPickerListener } from '../src/lib/smart-picker-listener.js';
 
 describe('AI privacy redaction and Smart Field Edge Cases (P2.2)', () => {
 	it('redacts sensitive PII and secrets before external AI requests', () => {
@@ -82,6 +83,34 @@ describe('AI privacy redaction and Smart Field Edge Cases (P2.2)', () => {
 		expect(pack).toEqual({
 			'Valid Edge': { Plus: 'a+b@c.com' },
 			'Adversarial': { SQLi: "' OR 1=1--" }
+		});
+	});
+	describe('createSmartPickerListener lifecycle cleanup (BUG-04)', () => {
+		it('immediately removes listener when extractSchema returns null', () => {
+			const remove = jasmine.createSpy('remove'),
+				render = jasmine.createSpy('render'),
+				sendResponse = jasmine.createSpy('sendResponse'),
+				session = createSmartPickerListener({ extract: () => null, render, remove, timeoutMs: 0 });
+			session.listener({ action: 'extractSchema' }, {}, sendResponse);
+			expect(sendResponse).toHaveBeenCalledWith(null);
+			expect(remove).toHaveBeenCalledTimes(1);
+			expect(remove).toHaveBeenCalledWith(session.listener);
+		});
+		it('removes listener once when showPicker runs and auto-cleans up on timeout', async () => {
+			const remove = jasmine.createSpy('remove'),
+				render = jasmine.createSpy('render'),
+				sendResponse = jasmine.createSpy('sendResponse'),
+				session = createSmartPickerListener({ extract: () => ({ tag: 'input' }), render, remove, timeoutMs: 5000 });
+			session.listener({ action: 'extractSchema' }, {}, sendResponse);
+			expect(remove).not.toHaveBeenCalled();
+			session.listener({ action: 'showPicker', schema: { tag: 'input' }, cases: [], source: 'deterministic' }, {}, sendResponse);
+			expect(render).toHaveBeenCalledTimes(1);
+			expect(remove).toHaveBeenCalledTimes(1);
+
+			const timeoutRemove = jasmine.createSpy('timeoutRemove');
+			createSmartPickerListener({ extract: () => ({ tag: 'input' }), render, remove: timeoutRemove, timeoutMs: 15 });
+			await new Promise(resolve => setTimeout(resolve, 35));
+			expect(timeoutRemove).toHaveBeenCalledTimes(1);
 		});
 	});
 });

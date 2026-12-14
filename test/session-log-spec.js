@@ -269,6 +269,11 @@ describe('sessionLogToCypress', () => {
 		expect(code).toContain('cy.visit("https://example.com/form");');
 		expect(code).toContain('cy.get("#bio").clear().type("{{7*7}}", { parseSpecialCharSequences: false });');
 	});
+	it('escapes special React useId() IDs in Playwright and Cypress fallback selectors (BUG-06)', () => {
+		const entry = [{ pageUrl: 'https://example.com', menu: 'Test', mode: 'inject', value: 'v', field: { tag: 'input', id: ':r1:' } }];
+		expect(sessionLogToPlaywright(entry, fixedTime())).toContain('page.locator("[id=\\":r1:\\"]")');
+		expect(sessionLogToCypress(entry, fixedTime())).toContain('cy.get("[id=\\":r1:\\"]")');
+	});
 });
 
 describe('initSessionLogWidget extended exports', () => {

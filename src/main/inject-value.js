@@ -1,6 +1,9 @@
 import { injectValueWithResult } from '../lib/inject-value-to-active-element.js';
 
 const listener = function (request, sender, sendResponse) {
+	if (!request || !Object.prototype.hasOwnProperty.call(request, '_type')) {
+		return;
+	}
 	chrome.runtime.onMessage.removeListener(listener);
 	let result;
 	try {

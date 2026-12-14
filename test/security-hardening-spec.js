@@ -1,6 +1,6 @@
 import manifest from '../template/manifest.json';
 import { processMenuObject } from '../src/lib/process-menu-object.js';
-import { handleSaveCustomPackMessage, validateMenuConfig } from '../src/lib/validate-menu-config.js';
+import { handleRecordSmartInjectionMessage, handleSaveCustomPackMessage, validateMenuConfig } from '../src/lib/validate-menu-config.js';
 import {
 	AI_CONFIG_KEY,
 	AI_SESSION_KEY,
@@ -82,6 +82,39 @@ describe('Security hardening regressions (SEC-02 through SEC-07)', () => {
 			expect(keepOpen).toBe(true);
 			await new Promise(resolve => setTimeout(resolve, 10));
 			expect(browserInterface.saveOptions).toHaveBeenCalled();
+			expect(okReply).toHaveBeenCalledWith({ ok: true });
+		});
+		it('authorizes sender.id and records Smart Edge Case injections into SessionLog (BUG-07)', async () => {
+			const sessionLog = { record: jasmine.createSpy('record').and.returnValue(Promise.resolve(true)) },
+				badReply = jasmine.createSpy('badReply'),
+				okReply = jasmine.createSpy('okReply');
+			handleRecordSmartInjectionMessage(
+				{ action: 'recordSmartInjection', menu: 'Smart: Email', value: 'a@b.com', field: { tag: 'input' } },
+				{ id: 'other-ext' },
+				badReply,
+				sessionLog,
+				'my-ext-id'
+			);
+			expect(badReply).toHaveBeenCalledWith({ ok: false, error: 'Unauthorized sender' });
+			expect(sessionLog.record).not.toHaveBeenCalled();
+
+			const keepOpen = handleRecordSmartInjectionMessage(
+				{ action: 'recordSmartInjection', menu: 'Smart: Email', value: 'a@b.com', field: { tag: 'input', id: ':r1:' } },
+				{ id: 'my-ext-id', tab: { url: 'https://app.example/signup' }, url: 'https://app.example/signup' },
+				okReply,
+				sessionLog,
+				'my-ext-id'
+			);
+			expect(keepOpen).toBe(true);
+			await new Promise(resolve => setTimeout(resolve, 10));
+			expect(sessionLog.record).toHaveBeenCalledWith({
+				menu: 'Smart: Email',
+				pageUrl: 'https://app.example/signup',
+				frameUrl: 'https://app.example/signup',
+				mode: 'inject',
+				value: 'a@b.com',
+				field: { tag: 'input', id: ':r1:' }
+			});
 			expect(okReply).toHaveBeenCalledWith({ ok: true });
 		});
 	});

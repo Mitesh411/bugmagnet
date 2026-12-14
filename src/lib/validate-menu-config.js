@@ -138,3 +138,36 @@ export function handleSaveCustomPackMessage(message, sender, sendResponse, brows
 		return true;
 	}
 }
+
+export function handleRecordSmartInjectionMessage(message, sender, sendResponse, sessionLog, runtimeId) {
+	if (!message || message.action !== 'recordSmartInjection') {
+		return false;
+	}
+	const reply = typeof sendResponse === 'function' ? sendResponse : () => {};
+	if (!sender || !runtimeId || sender.id !== runtimeId) {
+		reply({ ok: false, error: 'Unauthorized sender' });
+		return false;
+	}
+	if (!sessionLog || typeof sessionLog.record !== 'function') {
+		reply({ ok: false, error: 'Session log unavailable' });
+		return false;
+	}
+	{
+		const pageUrl = (sender.tab && sender.tab.url) || (typeof message.pageUrl === 'string' ? message.pageUrl : ''),
+			frameUrl = sender.url || '',
+			menu = typeof message.menu === 'string' ? message.menu.slice(0, 200) : 'Smart Edge Cases',
+			value = typeof message.value === 'string' ? message.value : '',
+			field = (message.field && typeof message.field === 'object') ? message.field : null;
+		Promise.resolve(sessionLog.record({
+			menu,
+			pageUrl,
+			frameUrl,
+			mode: 'inject',
+			value,
+			field
+		}))
+			.then(() => reply({ ok: true }))
+			.catch((e) => reply({ ok: false, error: (e && e.message) || 'Could not record session log' }));
+		return true;
+	}
+}
