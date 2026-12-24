@@ -26,8 +26,8 @@ Declarative `_type` generators in `src/lib/get-request-value.js` and `src/lib/re
 - `timestamp` / `relativeDate` – ISO-8601 / Unix seconds / ms timestamps and relative offsets (`-1d`, `+1d`, `+1m`, `-1y`, `+2h`).
 - `uniqueEmail` – timestamped unique QA email addresses (e.g., `qa+20261211100000-5500@example.com`).
 - `luhn` – Luhn-valid and intentionally Luhn-invalid test payment card numbers.
-- `regex` – bounded string generator for common regular expression patterns.
-- `fieldBoundary` – reads the focused element's `maxlength`, `minlength`, `min`, `max`, and `step` attributes at injection time to inject exact `maxlength`, `maxlength + 1`, `minlength - 1`, `min - step`, or `max + step`.
+- `regex` – generates a string that matches the pattern (`src/lib/regex-generator.js`): alternation, capturing, non-capturing and named groups, backreferences, negated classes, escapes and quantifiers. Each value is checked against the real `RegExp`; patterns over 256 characters or that do not compile produce no value.
+- `fieldBoundary` – reads the focused element's `maxlength`, `minlength`, `min`, `max`, and `step` attributes at injection time to inject exact `maxlength`, `maxlength + 1`, `minlength - 1`, `min - step`, or `max + step`. In Copy and Paste modes the service worker reads the same attributes (never the field's value) before copying.
 
 Non-DOM dynamic generators resolve once in the service worker so the injected value and the Session Log entry always match verbatim; `fieldBoundary` and `size` resolve page-side via the lightweight `resolve-page-value.js` helper and return `{ field, value }` to the service worker.
 
@@ -38,16 +38,16 @@ Non-DOM dynamic generators resolve once in the service worker so the injected va
 - **MV3 Cold-Wake Resilience & Operational Modes:** Serializes `hydrate()`, `init()`, and `storage.onChanged` menu rebuilds via `menuOpQueue`, queues early cold-wake clicks via `whenReady`, persists Operational Mode (`Inject value`, `Simulate pasting` on Chrome via Clipboard API + `ClipboardEvent`, and `Copy to clipboard` on Chrome & Firefox) in `chrome.storage.local`, and renders non-intrusive **closed** Shadow DOM toast notifications instead of `alert()`.
 
 ### 4. Context-Aware "Smart Edge Cases for This Field" & Privacy-First Opt-In AI
-- **Smart Edge Cases for This Field:** Right-click any editable field → **Smart Edge Cases for This Field** to extract *only* structural schema metadata (`tag`, `type`, `label`, `placeholder`, `aria-describedby`, `pattern`, `min`/`max`/`maxlength`, `required`, `autocomplete`—never reading `element.value`), generate categorized suggestions (*Valid Edge*, *Boundary*, *Format Invalid*, *Adversarial*), inject with one click from a **closed** Shadow DOM floating picker (with automatic Session Log recording and one-shot listener cleanup), or **Save as Custom Pack**.
-- **Privacy-First AI Provider Layer (`src/lib/ai-provider.js`):** Strictly **OFF by default** (`Deterministic Local Mode`). Optionally supports **Chrome Built-in AI (On-Device)**, **Local Ollama / LM Studio**, or **BYOK OpenAI-Compatible** endpoints (`https://` enforced for non-loopback URLs). API keys default to ephemeral `chrome.storage.session` (with explicit opt-in for local persistence), non-loopback prompts pass through `redactForAi` (scrubbing PEM private keys, API keys, GitHub/Google/AWS tokens, Bearer tokens, JWTs, query secrets, SSNs, card numbers, and emails), and remote requests enforce `AbortController` timeouts and 256 KB response caps (enforced while streaming, so chunked responses are cut off as soon as they pass the cap) with automatic deterministic fallback.
+- **Smart Edge Cases for This Field:** Right-click any editable field → **Smart Edge Cases for This Field** to extract *only* structural schema metadata (`tag`, `type`, `label`, `placeholder`, `aria-describedby`, `pattern`, `min`/`max`/`maxlength`, `required`, `autocomplete`—never reading `element.value`), generate categorized suggestions (*Valid Edge*, *Boundary*, *Format Invalid*, *Adversarial*), inject with one click from a **closed** Shadow DOM floating picker (with automatic Session Log recording and one-shot listener cleanup), or **Save as Custom Pack**. Cases from the field's own attributes (pattern, maxlength, maxlength + 1, minlength − 1, required) always appear. Only one picker is open at a time, and it fits inside small iframes. With a remote AI provider and confirmation on, the picker asks in the page before sending; declining shows the local cases and the reason. Logged field data is limited to known keys and lengths, and saving a Smart pack again under the same name replaces it (at most 50 custom menus).
+- **Privacy-First AI Provider Layer (`src/lib/ai-provider.js`):** Strictly **OFF by default** (`Deterministic Local Mode`). Optionally supports **Chrome Built-in AI (On-Device)**, **Local Ollama / LM Studio**, or **BYOK OpenAI-Compatible** endpoints (`https://` enforced for non-loopback URLs). API keys default to ephemeral `chrome.storage.session` (with explicit opt-in for local persistence), non-loopback prompts pass through `redactForAi` (scrubbing PEM private keys, API keys, GitHub/Google/AWS tokens, Bearer tokens, JWTs, query secrets, SSNs, card numbers, and emails), and remote requests enforce `AbortController` timeouts and 256 KB response caps (enforced while streaming, so chunked responses are cut off as soon as they pass the cap) with automatic deterministic fallback. Remote calls fail closed: with confirmation on, nothing is sent unless the user is asked and agrees. A session-only API key is refused, not stored permanently, when the browser has no session storage. The settings UI lives in `src/lib/init-ai-settings-widget.js`.
 
 ### 5. Opt-In Local Session Log & AI Session Copilot
 - **Local-Only Recording (`src/lib/session-log.js`):** Off by default; stores up to 1,000 recent entries (up to 1,000-character preview + full length) strictly in `chrome.storage.local`, capturing timestamp, page/frame URL, menu item, mode, value, inline per-step notes, and passive field metadata (`tag`, `type`, `name`, `id`, `label`, `placeholder`, `role`, `testId`, React 18+ `useId()`-safe CSS `selector`, `maxLength`, `pattern`, post-injection `valid`, `validationMessage`, `inShadowDom`). Options UI paginates entries at 50 per page with on-demand loading.
 - **Deterministic Exports:**
   - **Copy Bug Report:** CommonMark-escaped Jira/GitHub-ready Markdown with environment, numbered repro steps, validation state, test data table, and Expected/Actual placeholders.
-  - **Export Playwright (`.spec.js`) & Cypress (`.cy.js`):** Runnable E2E snippets using resilient locators (`getByTestId`, `getByLabel`, `getByPlaceholder`, escaped CSS selectors) and `parseSpecialCharSequences: false` for Cypress.
+  - **Export Playwright (`.spec.js`) & Cypress (`.cy.js`):** Runnable E2E snippets using resilient locators (`getByTestId`, `getByLabel`, `getByPlaceholder`, escaped CSS selectors) and `parseSpecialCharSequences: false` for Cypress. Steps inside iframes use `page.frameLocator(...)` (Playwright) or the iframe's `contentDocument` (Cypress); an empty value exports as `clear()`; truncated values get a `TODO` comment. Writes to the log are serialized, so quick injections and note edits never overwrite each other.
   - **Export Markdown (`.md`) & CSV (`.csv`):** Escaped Markdown tables and spreadsheet formula-neutralized CSV.
-- **AI Session Copilot (`src/lib/session-copilot.js`):** Available in the Options Session Log section for **Draft Bug Report** (incorporating tester observation), **Refine Playwright Test** (adding validation and value assertions), and **Coverage Gap Coach** (analyzing 6 exploratory heuristics per field: *Boundaries*, *Encoding & i18n*, *Empty & Whitespace*, *Security & Adversarial*, *Format & Domain*, *Validation State*).
+- **AI Session Copilot (`src/lib/session-copilot.js`):** Available in the Options Session Log section for **Draft Bug Report** (incorporating tester observation), **Refine Test** for Playwright or Cypress (value assertions for form controls, text assertions for contenteditable, validity checks for invalid fields), and **Coverage Gap Coach** (analyzing 6 exploratory heuristics per field: *Boundaries*, *Encoding & i18n*, *Empty & Whitespace*, *Security & Adversarial*, *Format & Domain*, *Validation State*). Page-supplied text is escaped in the Markdown it produces, and when AI is not used the status line says why. The Copilot is available on the Options page only.
 
 ### 6. Flexible Customization & Input Hardening
 - Toggle individual standard category packs, hide standard menus, or toggle the AI / LLM Red-Teaming pack in Options.
@@ -101,9 +101,9 @@ Install the published release from the [Chrome Web Store](https://chrome.google.
 | :--- | :---: | :---: | :--- |
 | `inject-value.js` | IIFE | **3.93 KB** | On-demand direct value injection (under ≤ 5 KB budget) |
 | `paste.js` | IIFE | **1.86 KB** | On-demand simulated clipboard paste |
-| `smart-edge-cases.js` | IIFE | **6.76 KB** | On-demand closed Shadow DOM Smart Edge Cases picker |
-| `options.js` | IIFE | **35.34 KB** | Extension Options page (configs, Session Log, Copilot, AI settings) |
-| `extension.js` | ESM | **56.15 KB** | MV3 service worker (inlines `config.json` + `ai-redteam-config.json`) |
+| `smart-edge-cases.js` | IIFE | **8.66 KB** | On-demand closed Shadow DOM Smart Edge Cases picker |
+| `options.js` | IIFE | **39.87 KB** | Extension Options page (configs, Session Log, Copilot, AI settings) |
+| `extension.js` | ESM | **61.60 KB** | MV3 service worker (inlines `config.json` + `ai-redteam-config.json`) |
 
 `scripts/pack-assets.mjs` injects `package.json`'s single-source version (`4.1.0`) into `pack/manifest.json` and copies only runtime static assets (`options.html`, `magnet.png`, `magnet-16.png`)—avoiding ~27 KB of duplicate raw JSON files in `pack/`.
 
@@ -128,18 +128,21 @@ bugmagnet/
 │       ├── chrome-browser-interface.js       # Chrome APIs via callChromeApi (callback or Promise, injected lastError), split sync/local storage, frameId scripting/messaging, clipboard, closed Shadow DOM toast
 │       ├── chrome-menu-builder.js            # Context menu builder + cold-wake whenReady click queuing & frameId forwarding
 │       ├── context-menu.js                   # Serialized menu orchestration (menuOpQueue), mode persistence, category filtering & Session Log hook
-│       ├── copy-request-handler.js           # Copy-to-clipboard request handler
+│       ├── copy-request-handler.js           # Copy-to-clipboard request handler (reads field constraints for fieldBoundary)
 │       ├── dom-injection.js                  # Deep active element traversal, native prototype setter & contenteditable insertion
 │       ├── field-schema.js                   # Zero-PII page-side field schema extractor & custom pack builder
 │       ├── get-request-value.js              # Full dynamic value generator engine (literal/size/uuid/ulid/timestamp/relativeDate/uniqueEmail/luhn/regex/fieldBoundary)
+│       ├── init-ai-settings-widget.js        # Options AI settings form: load, validate, request host access, save
 │       ├── init-config-widget.js             # Options custom config loader, remote refresh, schema validation & category pack toggles
 │       ├── init-session-log-widget.js        # Options Session Log viewer, 50-entry pagination, inline notes, exports & Copilot controls
 │       ├── inject-value-request-handler.js   # Executes inject-value.js and sends payload to tab/frame
 │       ├── inject-value-to-active-element.js # Active-element injection, React useId()-safe selectors, field metadata & constraints
 │       ├── paste-request-handler.js          # Copies value then executes paste.js
+│       ├── picker-geometry.js                # Keeps the Smart Edge Cases picker inside the viewport
 │       ├── process-menu-object.js            # Prototype-safe, null-safe recursive JSON config → context menu mapper
+│       ├── regex-generator.js                # Regex parser and matching-string generator for the regex generator
 │       ├── resolve-page-value.js             # Lightweight page-side resolver (literal, O(N) size, fieldBoundary)
-│       ├── session-copilot.js                # Bug report drafting, Playwright refinement & 6-heuristic Coverage Gap Coach
+│       ├── session-copilot.js                # Bug report drafting, Playwright/Cypress refinement & 6-heuristic Coverage Gap Coach
 │       ├── session-log.js                    # Local Session Log storage + CSV, Markdown, CommonMark-safe Bug Report, Playwright & Cypress exporters
 │       ├── smart-field-edge-cases.js         # Deterministic & AI field-aware edge-case generator
 │       ├── smart-picker-listener.js          # One-shot message listener lifecycle manager with timeout cleanup for smart-edge-cases.js
@@ -156,7 +159,7 @@ bugmagnet/
 ├── extras/                                   # Optional standalone custom menu JSON files
 │   ├── paypal-cards.json
 │   └── stripe-cards.json
-├── test/                                     # Jasmine 7 specs (14 spec files, 195 specs × 2 browsers = 390 checks)
+├── test/                                     # Jasmine 7 specs (15 spec files, 244 specs × 2 browsers = 488 checks)
 │   ├── utils/fake-chrome-api.js
 │   ├── chrome-browser-interface-spec.js
 │   ├── chrome-menu-builder-spec.js
@@ -166,6 +169,7 @@ bugmagnet/
 │   ├── init-config-widget-spec.js
 │   ├── inject-value-to-active-element-spec.js
 │   ├── p0-3-storage-remote-spec.js
+│   ├── p1-p2-roadmap-fixes-spec.js
 │   ├── paste-request-handler-spec.js
 │   ├── process-menu-object-spec.js
 │   ├── security-hardening-spec.js
@@ -231,8 +235,9 @@ If Chromium/Firefox are not installed locally, use the Docker sandbox (`make ini
 
 An independent end-to-end code review, security audit, and roadmap verification (December 14, 2026) is tracked in [CODE_REVIEW_AUDIT_REPORT.md](CODE_REVIEW_AUDIT_REPORT.md):
 - **Verified Baseline:** **8.1 / 10** overall health, **0 Critical blockers** (`SEC-01` Git history scrub completed), **0 `npm audit` advisories**, **0 ESLint errors**, and **350 / 350 passing unit checks** across Headless Chrome and Headless Firefox.
-- **Resolved since the audit (P0.3):** injected `chrome.runtime.lastError` handling and callback-safe Chrome API calls (`CQ-01`), portless origin match patterns with `lastError` checks and the declared `http://[::1]/*` loopback permission (`BUG-02`), Options page save-then-render, file-dialog cancel, status timer and layout fixes (`BUG-07`), and streamed response size caps (`SEC-06`, streaming part). The suite now runs **390 / 390** checks across Headless Chrome and Headless Firefox. See [ROADMAP.md](ROADMAP.md).
-- **Remaining High Pre-Release Items:** Fail-closed remote AI confirmation in Smart Edge Cases (`SEC-02`), cross-invocation Smart Picker deduplication across IIFE injections (`BUG-01`), and Firefox MV3 `browser_specific_settings.gecko` manifest parity (`CFG-01`).
+- **Resolved since the audit (P0.3):** injected `chrome.runtime.lastError` handling and callback-safe Chrome API calls (`CQ-01`), portless origin match patterns with `lastError` checks and the declared `http://[::1]/*` loopback permission (`BUG-02`), Options page save-then-render, file-dialog cancel, status timer and layout fixes (`BUG-07`), and streamed response size caps (`SEC-06`, streaming part). See [ROADMAP.md](ROADMAP.md).
+- **Resolved since the audit (P1.3, P1.5, P2.1, P2.2, P2.4):** regex generator rewrite (`BUG-08`) and Copy/Paste `fieldBoundary`; session log exports and writes (`BUG-04`, `BUG-06`, `BUG-09`, iframe steps); fail-closed remote AI confirmation everywhere (`SEC-02`) and no silent key persistence (`SEC-03`); Smart picker deduplication, case priority, field sanitizing and placement (`BUG-01`, `BUG-03`, `SEC-04`, `BUG-10`); Copilot assertions, escaping and fallback reasons (`BUG-05`, `SEC-05`, `CQ-04`); AI settings widget tested (`CQ-03`). The suite now runs **488 / 488** checks across Headless Chrome and Headless Firefox.
+- **Remaining High Pre-Release Items:** Firefox MV3 `browser_specific_settings.gecko` manifest parity (`CFG-01`).
 
 ---
 

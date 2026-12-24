@@ -1,8 +1,8 @@
 import { resolveFieldBoundaryValue, resolveSizeValue } from './resolve-page-value.js';
+import { generateFromRegex } from './regex-generator.js';
 
 const type_flag = '_type',
 	CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ',
-	MAX_REGEX_LENGTH = 256,
 	pad2 = n => String(n).padStart(2, '0'),
 	getRandom = ctx => (ctx && typeof ctx.random === 'function' ? ctx.random : Math.random),
 	getNow = ctx => (ctx && typeof ctx.now === 'function' ? ctx.now() : new Date()),
@@ -22,110 +22,6 @@ const type_flag = '_type',
 			shouldDouble = !shouldDouble;
 		}
 		return (10 - (sum % 10)) % 10;
-	},
-	expandCharClass = function (body) {
-		let chars = '';
-		for (let i = 0; i < body.length; i++) {
-			if (body[i] === '\\' && i + 1 < body.length) {
-				const next = body[++i];
-				if (next === 'd') {
-					chars += '0123456789';
-				} else if (next === 'w') {
-					chars += 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_';
-				} else {
-					chars += next;
-				}
-			} else if (i + 2 < body.length && body[i + 1] === '-') {
-				const start = body.charCodeAt(i),
-					end = body.charCodeAt(i + 2);
-				for (let code = start; code <= end; code++) {
-					chars += String.fromCharCode(code);
-				}
-				i += 2;
-			} else {
-				chars += body[i];
-			}
-		}
-		return chars || 'a';
-	},
-	generateFromRegex = function (pattern, rand) {
-		if (!pattern || typeof pattern !== 'string') {
-			return false;
-		}
-		const source = pattern.replace(/^\^/, '').replace(/\$$/, '');
-		let out = '',
-			i = 0;
-		while (i < source.length && out.length < MAX_REGEX_LENGTH) {
-			let pool,
-				minCount = 1,
-				maxCount = 1;
-			if (source[i] === '[') {
-				const end = source.indexOf(']', i + 1);
-				if (end === -1) {
-					pool = '[';
-					i++;
-				} else {
-					pool = expandCharClass(source.slice(i + 1, end));
-					i = end + 1;
-				}
-			} else if (source[i] === '\\' && i + 1 < source.length) {
-				const esc = source[++i];
-				if (esc === 'd') {
-					pool = '0123456789';
-				} else if (esc === 'w') {
-					pool = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_';
-				} else if (esc === 's') {
-					pool = ' ';
-				} else {
-					pool = esc;
-				}
-				i++;
-			} else if (source[i] === '.') {
-				pool = 'abcdefghijklmnopqrstuvwxyz0123456789';
-				i++;
-			} else if (source[i] === '(' || source[i] === ')') {
-				i++;
-				continue;
-			} else {
-				pool = source[i++];
-			}
-			if (source[i] === '{') {
-				const close = source.indexOf('}', i + 1);
-				if (close !== -1) {
-					const parts = source.slice(i + 1, close).split(',').map(s => s.trim()),
-						parsedMin = parseInt(parts[0], 10);
-					if (Number.isFinite(parsedMin) && parsedMin >= 0) {
-						minCount = parsedMin;
-						if (parts.length === 1) {
-							maxCount = parsedMin;
-						} else if (parts[1] === '') {
-							maxCount = Math.min(parsedMin + 4, 16);
-						} else {
-							const parsedMax = parseInt(parts[1], 10);
-							maxCount = Number.isFinite(parsedMax) && parsedMax >= minCount ? Math.min(parsedMax, 32) : minCount;
-						}
-					}
-					i = close + 1;
-				}
-			} else if (source[i] === '+') {
-				minCount = 1;
-				maxCount = 4;
-				i++;
-			} else if (source[i] === '*') {
-				minCount = 0;
-				maxCount = 3;
-				i++;
-			} else if (source[i] === '?') {
-				minCount = 0;
-				maxCount = 1;
-				i++;
-			}
-			const count = minCount + (maxCount > minCount ? randomInt(rand, maxCount - minCount + 1) : 0);
-			for (let c = 0; c < count && out.length < MAX_REGEX_LENGTH; c++) {
-				out += pool[randomInt(rand, pool.length)];
-			}
-		}
-		return out;
 	},
 	generators = {
 		literal: function (request) {

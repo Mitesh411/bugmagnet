@@ -241,6 +241,45 @@ export function ChromeBrowserInterface(chrome) {
 			});
 		});
 	};
+	// Reads the focused field's length and range attributes (never its value), so
+	// fieldBoundary values can be resolved in Copy and Paste modes.
+	instance.readFieldConstraints = function (tabId, frameId) {
+		return resolveTargetTab(tabId).then((resolvedTabId) => {
+			if (typeof resolvedTabId !== 'number') {
+				return null;
+			}
+			const target = typeof frameId === 'number'
+				? { tabId: resolvedTabId, frameIds: [frameId] }
+				: { tabId: resolvedTabId };
+			return chrome.scripting.executeScript({
+				target: target,
+				func: () => {
+					let element = document.activeElement;
+					while (element && ((element.shadowRoot && element.shadowRoot.activeElement) || (element.contentDocument && element.contentDocument.activeElement))) {
+						element = (element.shadowRoot && element.shadowRoot.activeElement) || element.contentDocument.activeElement;
+					}
+					if (!element || typeof element.getAttribute !== 'function') {
+						return null;
+					}
+					const num = (attr, minValid) => {
+						if (!element.hasAttribute(attr)) {
+							return null;
+						}
+						const parsed = Number(element.getAttribute(attr));
+						return Number.isFinite(parsed) && (typeof minValid !== 'number' || parsed >= minValid) ? parsed : null;
+					};
+					return {
+						type: element.getAttribute('type') || '',
+						maxLength: num('maxlength', 0),
+						minLength: num('minlength', 0),
+						min: num('min'),
+						max: num('max'),
+						step: num('step')
+					};
+				}
+			}).then(results => (results && results[0] && results[0].result) || null);
+		});
+	};
 	// Non-intrusive, self-dismissing Shadow DOM toast instead of page-blocking alert().
 	instance.showMessage = function (text, tabId) {
 		return resolveTargetTab(tabId).then((resolvedTabId) => {

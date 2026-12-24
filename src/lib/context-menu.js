@@ -152,8 +152,12 @@ export function ContextMenu(standardConfig, browserInterface, menuBuilder, proce
 					if (!schema) {
 						return;
 					}
-					return generateFieldEdgeCases(schema, aiConfig)
-						.then(result => send({ action: 'showPicker', schema, cases: result.cases, source: result.source }));
+					// The service worker cannot show a dialog, so the in-page picker asks for the
+					// remote-send confirmation (SEC-02). No answer counts as no.
+					const confirmSend = message => Promise.resolve(send({ action: 'confirmAiSend', message }))
+						.then(reply => !!(reply && reply.confirmed === true), () => false);
+					return generateFieldEdgeCases(schema, aiConfig, undefined, confirmSend)
+						.then(result => send({ action: 'showPicker', schema, cases: result.cases, source: result.source, fallbackReason: result.fallbackReason }));
 				});
 		},
 		addGenericMenus = function (rootMenu) {

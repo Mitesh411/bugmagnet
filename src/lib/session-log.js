@@ -7,10 +7,18 @@ export const SESSION_LOG_KEY = 'sessionLog',
 
 // `storage` is a chrome.storage area (local) with promise-returning get/set/remove.
 export function SessionLog(storage, now) {
+	let writeQueue = Promise.resolve();
 	const instance = this,
 		currentTime = now || (() => new Date()),
 		readEntries = function () {
 			return storage.get(SESSION_LOG_KEY).then(result => (result && Array.isArray(result[SESSION_LOG_KEY])) ? result[SESSION_LOG_KEY] : []);
+		},
+		// Runs read-modify-write operations one at a time, so two quick injections
+		// (or a note edit during an injection) cannot overwrite each other.
+		enqueueWrite = function (op) {
+			const next = writeQueue.then(op, op);
+			writeQueue = next.catch(() => {});
+			return next;
 		};
 	instance.isEnabled = function () {
 		return storage.get(SESSION_LOG_ENABLED_KEY).then(result => !!(result && result[SESSION_LOG_ENABLED_KEY]));
@@ -20,10 +28,10 @@ export function SessionLog(storage, now) {
 	};
 	instance.getEntries = readEntries;
 	instance.clear = function () {
-		return storage.remove(SESSION_LOG_KEY);
+		return enqueueWrite(() => storage.remove(SESSION_LOG_KEY));
 	};
 	instance.setNote = function (index, note) {
-		return readEntries().then((entries) => {
+		return enqueueWrite(() => readEntries().then((entries) => {
 			if (index < 0 || index >= entries.length) {
 				return false;
 			}
@@ -37,7 +45,7 @@ export function SessionLog(storage, now) {
 			}
 			updated[index] = entry;
 			return storage.set({ [SESSION_LOG_KEY]: updated }).then(() => true);
-		});
+		}));
 	};
 	instance.record = function (details) {
 		return instance.isEnabled().then((enabled) => {
@@ -58,10 +66,10 @@ export function SessionLog(storage, now) {
 			if (typeof details.note === 'string' && details.note.trim()) {
 				entry.note = details.note.trim();
 			}
-			return readEntries().then((entries) => {
+			return enqueueWrite(() => readEntries().then((entries) => {
 				const updated = entries.concat([entry]).slice(-MAX_ENTRIES);
 				return storage.set({ [SESSION_LOG_KEY]: updated }).then(() => true);
-			});
+			}));
 		});
 	};
 }
@@ -161,7 +169,7 @@ function markdownCodeSpan(value, maxLength) {
 	return needsPad ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`;
 }
 
-function markdownInline(value) {
+export function markdownInline(value) {
 	return markdownCell(value)
 		.replace(/\[/g, '\\[')
 		.replace(/\]/g, '\\]')
@@ -234,8 +242,34 @@ export function sessionLogToBugReport(entries, generatedAt) {
 	return lines.join('\n') + '\n';
 }
 
+// U+2028 and U+2029 end a line in JavaScript, so they must not appear raw inside a // comment.
 function commentLine(text) {
-	return String(text || '').replace(/\r?\n/g, ' ');
+	return String(text || '').replace(/\r\n|[\n\r\u2028\u2029]/g, ' ');
+}
+
+// JSON.stringify leaves U+2028/U+2029 raw; escape them so the literal is safe anywhere, comments included.
+function jsString(value) {
+	return JSON.stringify(String(value === undefined || value === null ? '' : value))
+		.replace(/\u2028/g, '\\u2028')
+		.replace(/\u2029/g, '\\u2029');
+}
+
+function truncationNote(entry) {
+	return entry.valueLength > String(entry.value || '').length
+		? `Value truncated in the session log: ${String(entry.value || '').length} of ${entry.valueLength} characters recorded`
+		: '';
+}
+
+// Matches the iframe by its URL without query string or fragment, which survive less reliably.
+function frameSelector(frameUrl) {
+	let src;
+	try {
+		const parsed = new URL(frameUrl);
+		src = `${parsed.origin}${parsed.pathname}`;
+	} catch (e) {
+		src = String(frameUrl).split(/[?#]/)[0];
+	}
+	return `iframe[src*="${escapeCssAttr(src)}"]`;
 }
 
 function escapeCssAttr(value) {
@@ -249,29 +283,34 @@ function formatIdCssSelector(id) {
 	return `[id="${escapeCssAttr(id)}"]`;
 }
 
-function playwrightLocator(field) {
+export function playwrightLocator(field, base) {
+	const scope = base || 'page';
 	if (!field) {
 		return null;
 	}
 	if (field.testId) {
-		return `page.getByTestId(${JSON.stringify(field.testId)})`;
+		return `${scope}.getByTestId(${jsString(field.testId)})`;
 	}
 	if (field.label) {
-		return `page.getByLabel(${JSON.stringify(field.label)})`;
+		return `${scope}.getByLabel(${jsString(field.label)})`;
 	}
 	if (field.placeholder) {
-		return `page.getByPlaceholder(${JSON.stringify(field.placeholder)})`;
+		return `${scope}.getByPlaceholder(${jsString(field.placeholder)})`;
 	}
 	if (field.selector) {
-		return `page.locator(${JSON.stringify(field.selector)})`;
+		return `${scope}.locator(${jsString(field.selector)})`;
 	}
 	if (field.id) {
-		return `page.locator(${JSON.stringify(formatIdCssSelector(field.id))})`;
+		return `${scope}.locator(${jsString(formatIdCssSelector(field.id))})`;
 	}
 	if (field.name) {
-		return `page.locator(${JSON.stringify(`${field.tag || 'input'}[name="${escapeCssAttr(field.name)}"]`)})`;
+		return `${scope}.locator(${jsString(`${field.tag || 'input'}[name="${escapeCssAttr(field.name)}"]`)})`;
 	}
-	return field.tag ? `page.locator(${JSON.stringify(field.tag)})` : null;
+	return field.tag ? `${scope}.locator(${jsString(field.tag)})` : null;
+}
+
+export function playwrightScope(entry) {
+	return entry && entry.frameUrl ? `page.frameLocator(${jsString(frameSelector(entry.frameUrl))})` : 'page';
 }
 
 export function sessionLogToPlaywright(entries, generatedAt) {
@@ -287,20 +326,27 @@ export function sessionLogToPlaywright(entries, generatedAt) {
 	}
 	let currentUrl = '';
 	entries.forEach((e, index) => {
-		const locator = playwrightLocator(e.field),
-			validation = describeValidation(e.field);
+		const locator = playwrightLocator(e.field, playwrightScope(e)),
+			validation = describeValidation(e.field),
+			truncated = truncationNote(e);
 		if (e.pageUrl && e.pageUrl !== currentUrl) {
-			lines.push(`\tawait page.goto(${JSON.stringify(e.pageUrl)});`);
+			lines.push(`\tawait page.goto(${jsString(e.pageUrl)});`);
 			currentUrl = e.pageUrl;
 		}
 		lines.push(`\t// Step ${index + 1}: ${commentLine(e.menu)} (${commentLine(e.mode || 'inject')})${validation ? ` [${commentLine(validation)}]` : ''}`);
 		if (e.note) {
 			lines.push(`\t// Note: ${commentLine(e.note)}`);
 		}
+		if (e.frameUrl) {
+			lines.push(`\t// In iframe: ${commentLine(e.frameUrl)}`);
+		}
+		if (truncated) {
+			lines.push(`\t// TODO: ${truncated}; replace the value below with the full payload.`);
+		}
 		if (locator) {
-			lines.push(`\tawait ${locator}.fill(${JSON.stringify(e.value)});`);
+			lines.push(`\tawait ${locator}.fill(${jsString(e.value)});`);
 		} else {
-			lines.push(`\t// Target field not captured (${commentLine(e.mode || 'unknown')} mode); value: ${JSON.stringify(e.value)}`);
+			lines.push(`\t// Target field not captured (${commentLine(e.mode || 'unknown')} mode); value: ${jsString(e.value)}`);
 		}
 	});
 	lines.push('\t// Add assertions for expected application behavior below:', '\tawait expect(page).toHaveURL(/.*/);', '});');
@@ -339,19 +385,32 @@ export function sessionLogToCypress(entries, generatedAt) {
 	let currentUrl = '';
 	entries.forEach((e, index) => {
 		const selector = cypressSelector(e.field),
-			validation = describeValidation(e.field);
+			validation = describeValidation(e.field),
+			truncated = truncationNote(e),
+			target = selector && (e.frameUrl
+				? `cy.get(${jsString(frameSelector(e.frameUrl))}).its('0.contentDocument.body').should('not.be.empty').then(cy.wrap).find(${jsString(selector)})`
+				: `cy.get(${jsString(selector)})`);
 		if (e.pageUrl && e.pageUrl !== currentUrl) {
-			lines.push(`\t\tcy.visit(${JSON.stringify(e.pageUrl)});`);
+			lines.push(`\t\tcy.visit(${jsString(e.pageUrl)});`);
 			currentUrl = e.pageUrl;
 		}
 		lines.push(`\t\t// Step ${index + 1}: ${commentLine(e.menu)} (${commentLine(e.mode || 'inject')})${validation ? ` [${commentLine(validation)}]` : ''}`);
 		if (e.note) {
 			lines.push(`\t\t// Note: ${commentLine(e.note)}`);
 		}
-		if (selector) {
-			lines.push(`\t\tcy.get(${JSON.stringify(selector)}).clear().type(${JSON.stringify(e.value)}, { parseSpecialCharSequences: false });`);
+		if (e.frameUrl) {
+			lines.push(`\t\t// In iframe: ${commentLine(e.frameUrl)} (cross-origin iframes need chromeWebSecurity: false)`);
+		}
+		if (truncated) {
+			lines.push(`\t\t// TODO: ${truncated}; replace the value below with the full payload.`);
+		}
+		if (target && e.value === '') {
+			// cy.type() throws on an empty string, so an empty value is just a clear.
+			lines.push(`\t\t${target}.clear();`);
+		} else if (target) {
+			lines.push(`\t\t${target}.clear().type(${jsString(e.value)}, { parseSpecialCharSequences: false });`);
 		} else {
-			lines.push(`\t\t// Target field not captured (${commentLine(e.mode || 'unknown')} mode); value: ${JSON.stringify(e.value)}`);
+			lines.push(`\t\t// Target field not captured (${commentLine(e.mode || 'unknown')} mode); value: ${jsString(e.value)}`);
 		}
 	});
 	lines.push('\t});', '});');

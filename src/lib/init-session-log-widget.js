@@ -35,6 +35,7 @@ export function initSessionLogWidget(domElement, sessionLog, download, now, copy
 		cypressButton = domElement.querySelector('[role=session-log-export-cypress]'),
 		copilotBugButton = domElement.querySelector('[role=session-log-copilot-bug]'),
 		copilotTestButton = domElement.querySelector('[role=session-log-copilot-test]'),
+		copilotFrameworkSelect = domElement.querySelector('[role=session-log-copilot-framework]'),
 		copilotGapsButton = domElement.querySelector('[role=session-log-copilot-gaps]'),
 		stamp = function () {
 			return currentTime().toISOString().replace(/[:.]/g, '-');
@@ -57,25 +58,31 @@ export function initSessionLogWidget(domElement, sessionLog, download, now, copy
 		resolveAiConfig = function () {
 			return typeof getAiConfig === 'function' ? Promise.resolve(getAiConfig()) : Promise.resolve(null);
 		},
+		// Fail closed: with no way to ask, nothing goes to a remote AI endpoint (SEC-02).
 		confirmExternalSend = function (message) {
-			return typeof window !== 'undefined' && typeof window.confirm === 'function' ? window.confirm(message) : true;
+			return typeof window !== 'undefined' && typeof window.confirm === 'function' ? window.confirm(message) === true : false;
+		},
+		sourceLabel = function (res) {
+			return res.fallbackReason ? `${res.source}; AI not used: ${res.fallbackReason}` : res.source;
 		},
 		runCopilot = function (action) {
 			return Promise.all([sessionLog.getEntries(), resolveAiConfig()]).then(([entries, aiConfig]) => {
 				if (action === 'bug') {
 					const obs = observationInput ? observationInput.value : '';
 					return draftBugReportWithCopilot(entries, obs, aiConfig, currentTime(), null, confirmExternalSend)
-						.then(res => setCopilotOutput(res.markdown, `Bug report drafted (${res.source}).`));
+						.then(res => setCopilotOutput(res.markdown, `Bug report drafted (${sourceLabel(res)}).`));
 				}
 				if (action === 'test') {
-					return refineAutomatedTestWithCopilot(entries, 'playwright', aiConfig, currentTime(), null, confirmExternalSend)
-						.then(res => setCopilotOutput(res.code, `Playwright test refined (${res.source}).`));
+					const framework = copilotFrameworkSelect && copilotFrameworkSelect.value === 'cypress' ? 'cypress' : 'playwright',
+						name = framework === 'cypress' ? 'Cypress' : 'Playwright';
+					return refineAutomatedTestWithCopilot(entries, framework, aiConfig, currentTime(), null, confirmExternalSend)
+						.then(res => setCopilotOutput(res.code, `${name} test refined (${sourceLabel(res)}).`));
 				}
 				if (action === 'gaps') {
 					return runCoverageGapCoach(entries, aiConfig, null, confirmExternalSend)
-						.then(res => setCopilotOutput(res.markdown, `Coverage gap analysis ready (${res.source}).`));
+						.then(res => setCopilotOutput(res.markdown, `Coverage gap analysis ready (${sourceLabel(res)}).`));
 				}
-			});
+			}).catch(e => showStatus(`Copilot failed: ${(e && e.message) || e}`));
 		},
 		renderEntries = function (entries) {
 			if (!entriesList) {
@@ -180,7 +187,9 @@ export function initSessionLogWidget(domElement, sessionLog, download, now, copy
 				return;
 			}
 			if (typeof copyText === 'function') {
-				Promise.resolve(copyText(text)).then(() => showStatus('Copilot output copied to clipboard.'));
+				Promise.resolve(copyText(text))
+					.then(() => showStatus('Copilot output copied to clipboard.'))
+					.catch(() => showStatus('Clipboard unavailable; select the output and copy it manually.'));
 			}
 		});
 	}

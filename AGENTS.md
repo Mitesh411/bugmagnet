@@ -22,9 +22,9 @@ Bug Magnet is a Manifest V3 browser extension (Chrome and Firefox, version in `p
 ## Where things live
 
 - `src/main/` — bundle entry points: service worker (`extension.js`), options page (`options.js`), and on-demand page scripts (`inject-value.js`, `paste.js`, `smart-edge-cases.js`).
-- `src/lib/` — unit-tested modules. Browser APIs go through `chrome-browser-interface.js`; menu orchestration is `context-menu.js`; remote and AI response reading is `bounded-response.js`; AI settings and origin patterns are in `ai-provider.js`.
+- `src/lib/` — unit-tested modules. Browser APIs go through `chrome-browser-interface.js`; menu orchestration is `context-menu.js`; remote and AI response reading is `bounded-response.js`; AI settings and origin patterns are in `ai-provider.js`, and the Options AI form is `init-ai-settings-widget.js`. The `regex` generator lives in `regex-generator.js`; Smart picker placement is `picker-geometry.js`.
 - `template/` — `manifest.json`, `options.html` and the built-in datasets (`config.json`, `ai-redteam-config.json`).
-- `test/` — one spec file per module, plus `p0-3-storage-remote-spec.js` for the storage and remote-config hardening.
+- `test/` — one spec file per module, plus `p0-3-storage-remote-spec.js` for the storage and remote-config hardening and `p1-p2-roadmap-fixes-spec.js` for the P1.3, P1.5, P2.1, P2.2 and P2.4 fixes.
 
 ## Rules for changes
 
@@ -39,6 +39,8 @@ Bug Magnet is a Manifest V3 browser extension (Chrome and Firefox, version in `p
 
 ### Storage
 - Large or unbounded data (custom menus, session log, AI config) goes in `chrome.storage.local`. Only small flags go in `chrome.storage.sync`, which has an 8 KB per-item limit.
+- Every read-modify-write of the session log goes through its write queue (`enqueueWrite` in `session-log.js`); do not add a mutation that bypasses it.
+- Never store a session-only API key in `storage.local` as a fallback: `saveAiConfig` rejects instead.
 
 ### Network
 - Remote configs and AI responses must use HTTPS unless the host is loopback, have a timeout, and be read with `readBoundedText` so the size cap applies while the response streams in.
@@ -47,9 +49,19 @@ Bug Magnet is a Manifest V3 browser extension (Chrome and Firefox, version in `p
 - Change the displayed custom menu list only after `saveOptions` succeeds; on failure, keep the list and show the error in the status area.
 
 ### Privacy and safety
-- Never read `element.value` when extracting field schemas, and keep AI features off by default.
-- Prompts to non-loopback AI endpoints must pass through `redactForAi` and the user's send confirmation.
+- Never read `element.value` when extracting field schemas or field constraints (`readFieldConstraints`), and keep AI features off by default.
+- Prompts to non-loopback AI endpoints must pass through `redactForAi` and the user's send confirmation. Confirmation fails closed: pass a `confirmSend` callback (it may return a Promise) to `requestAiText`/`requestAiJson`, or the call is rejected. The service worker has no dialog, so it asks through the page (`confirmAiSend` message to the Smart picker).
+- Field data that a page sends to the worker is untrusted: pass it through `sanitizeLoggedField` before logging it.
+- Escape page-supplied text with `markdownInline` before putting it in Markdown, and use a replacer function with `String.prototype.replace` for user text.
+- When an AI call falls back to local output, return a `fallbackReason` (`describeAiFailure`) and show it to the user.
 - Never commit signing keys or build artifacts (`*.pem`, `*.crx`, `*.zip`).
+
+### Generated tests
+- Assert `toHaveValue` / `have.value` only for `input`, `textarea` and `select`; use text assertions for contenteditable.
+- String literals in generated code go through `jsString`/`jsLiteral` (escapes U+2028/U+2029); comment text goes through `commentLine`.
+
+### Page scripts
+- `inject-value.js`, `paste.js` and `smart-edge-cases.js` are injected again on every click and do not share module state. Keep state that must survive across injections on `globalThis` under a `Symbol.for('bugmagnet.…')` key.
 
 ### Code style (enforced by ESLint)
 - Tabs, single quotes, semicolons, `const` over `let`, and one `const` declaration per scope (`one-var`).

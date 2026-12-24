@@ -104,12 +104,18 @@ export function saveAiConfig(storage, config, sessionStorage) {
 		return Promise.reject(new Error(validation.error));
 	}
 	{
+		const hasSession = !!(sessionStorage && typeof sessionStorage.set === 'function');
+		if (apiKey && !persistApiKey && !hasSession) {
+			return Promise.reject(new Error('This browser cannot keep the API key for the session only. Tick "Remember API key across browser restarts" to store it, or leave the key empty.'));
+		}
+	}
+	{
 		const hasSession = !!(sessionStorage && typeof sessionStorage.set === 'function'),
 			storedLocal = {
 				provider,
 				endpoint,
 				model,
-				apiKey: (persistApiKey || !hasSession) ? apiKey : '',
+				apiKey: persistApiKey ? apiKey : '',
 				persistApiKey,
 				confirmExternalSend
 			},
@@ -207,19 +213,60 @@ export function requestAiText(config, systemPrompt, userPrompt, fetchImpl, confi
 	if (!active.provider || active.provider === 'none') {
 		return Promise.reject(new Error('AI provider is disabled'));
 	}
-	if (isRemote && active.confirmExternalSend && typeof confirmSend === 'function') {
-		const preview = safeUserPrompt.length > 500 ? `${safeUserPrompt.slice(0, 500)}…` : safeUserPrompt;
-		if (!confirmSend(`Send redacted data to ${active.endpoint}?\n\nPreview:\n${preview}`)) {
-			return Promise.reject(new Error('External AI request cancelled by user'));
+	if (active.provider !== 'chrome' && active.provider !== 'ollama' && active.provider !== 'openai-compatible') {
+		return Promise.reject(new Error(`Unsupported AI provider: ${active.provider}`));
+	}
+	{
+		const send = () => (active.provider === 'chrome'
+				? callChromeBuiltInAi(systemPrompt, safeUserPrompt)
+				: callOpenAiCompatible(active, systemPrompt, safeUserPrompt, fetchImpl)),
+			needsConfirmation = isRemote && active.confirmExternalSend !== false;
+		if (!needsConfirmation) {
+			return send();
+		}
+		// Fail closed: with confirmation on, nothing is sent unless the user can be asked and agrees.
+		if (typeof confirmSend !== 'function') {
+			return Promise.reject(aiError('confirmation-unavailable', 'Remote AI send needs your confirmation, which this screen cannot ask for'));
+		}
+		{
+			const preview = safeUserPrompt.length > 500 ? `${safeUserPrompt.slice(0, 500)}…` : safeUserPrompt;
+			return Promise.resolve()
+				.then(() => confirmSend(`Send redacted data to ${active.endpoint}?\n\nPreview:\n${preview}`))
+				.catch(() => false)
+				.then((confirmed) => {
+					if (confirmed !== true) {
+						throw aiError('cancelled', 'External AI request cancelled by user');
+					}
+					return send();
+				});
 		}
 	}
-	if (active.provider === 'chrome') {
-		return callChromeBuiltInAi(systemPrompt, safeUserPrompt);
+}
+
+export function aiError(code, message) {
+	const error = new Error(message);
+	error.code = code;
+	return error;
+}
+
+// A short, user-facing reason for falling back to local results (CQ-04).
+export function describeAiFailure(error) {
+	if (!error) {
+		return 'AI unavailable';
 	}
-	if (active.provider === 'ollama' || active.provider === 'openai-compatible') {
-		return callOpenAiCompatible(active, systemPrompt, safeUserPrompt, fetchImpl);
+	if (error.code === 'cancelled') {
+		return 'you cancelled the AI request';
 	}
-	return Promise.reject(new Error(`Unsupported AI provider: ${active.provider}`));
+	if (error.code === 'confirmation-unavailable') {
+		return 'remote AI needs confirmation';
+	}
+	if (error.name === 'AbortError') {
+		return 'AI request timed out';
+	}
+	if (error instanceof SyntaxError) {
+		return 'AI returned invalid JSON';
+	}
+	return String(error.message || error).slice(0, 120);
 }
 
 export function requestAiJson(config, systemPrompt, userPrompt, fetchImpl, confirmSend) {

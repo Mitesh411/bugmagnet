@@ -1,10 +1,13 @@
 import { getRequestValue } from './get-request-value.js';
-import { requestAiJson } from './ai-provider.js';
+import { describeAiFailure, requestAiJson } from './ai-provider.js';
 import { edgeCasesToCustomPack, extractFieldSchema } from './field-schema.js';
 
 export { edgeCasesToCustomPack, extractFieldSchema };
 
-const VALID_CATEGORIES = ['Valid Edge', 'Boundary', 'Format Invalid', 'Adversarial'];
+const VALID_CATEGORIES = ['Valid Edge', 'Boundary', 'Format Invalid', 'Adversarial'],
+	MAX_SMART_CASES = 10;
+
+export { MAX_SMART_CASES };
 
 function inferSemanticKind(schema) {
 	const type = (schema.type || '').toLowerCase(),
@@ -40,7 +43,8 @@ function inferSemanticKind(schema) {
 export function generateDeterministicFieldEdgeCases(schema) {
 	const s = schema || {},
 		kind = inferSemanticKind(s),
-		cases = [];
+		cases = [],
+		fieldCases = [];
 	if (kind === 'email') {
 		cases.push(
 			{ category: 'Valid Edge', label: 'Plus-addressed subdomain', value: 'qa.user+edge@sub.example.com' },
@@ -121,36 +125,47 @@ export function generateDeterministicFieldEdgeCases(schema) {
 			{ category: 'Adversarial', label: 'SSTI / XSS probe', value: '{{7*7}}<script>alert(1)</script>' }
 		);
 	}
+	// Cases built from the field's own attributes come first, so the cap never drops them.
+	if (s.pattern) {
+		const matched = getRequestValue({ _type: 'regex', pattern: s.pattern });
+		if (matched) {
+			fieldCases.push({ category: 'Valid Edge', label: 'Matches field pattern', value: matched });
+		}
+	}
 	if (Number.isFinite(s.maxLength) && s.maxLength > 0) {
-		cases.push(
+		fieldCases.push(
 			{ category: 'Boundary', label: `Exact maxlength (${s.maxLength})`, value: getRequestValue({ _type: 'fieldBoundary', boundary: 'maxLength' }, { field: s }) },
 			{ category: 'Boundary', label: `maxlength + 1 (${s.maxLength + 1})`, value: getRequestValue({ _type: 'fieldBoundary', boundary: 'maxLengthPlusOne' }, { field: s }) }
 		);
 	}
-	if (s.pattern) {
-		const matched = getRequestValue({ _type: 'regex', pattern: s.pattern });
-		if (matched) {
-			cases.unshift({ category: 'Valid Edge', label: 'Matches field pattern', value: matched });
-		}
+	if (Number.isFinite(s.minLength) && s.minLength > 1) {
+		fieldCases.push({ category: 'Boundary', label: `minlength - 1 (${s.minLength - 1})`, value: getRequestValue({ _type: 'fieldBoundary', boundary: 'minLengthMinusOne' }, { field: s }) });
 	}
-	return cases.slice(0, 8);
+	if (s.required && !cases.some(item => item.value === '')) {
+		fieldCases.push({ category: 'Boundary', label: 'Empty value (required field)', value: '' });
+	}
+	return fieldCases.concat(cases).slice(0, MAX_SMART_CASES);
 }
 
-export function generateFieldEdgeCases(schema, aiConfig, fetchImpl) {
+// confirmSend(message) may return a boolean or a Promise of one; it is required before
+// any remote AI call when the user has confirmation turned on.
+export function generateFieldEdgeCases(schema, aiConfig, fetchImpl, confirmSend) {
 	const fallback = generateDeterministicFieldEdgeCases(schema),
 		systemPrompt = 'You are an exploratory QA engineer. Given ONLY HTML field schema metadata (no user data), return a JSON array of 6 to 8 objects with keys: "category" (one of "Valid Edge", "Boundary", "Format Invalid", "Adversarial"), "label" (short string), and "value" (string). Return strictly valid JSON only.',
 		userPrompt = JSON.stringify(schema);
 	if (!aiConfig || !aiConfig.provider || aiConfig.provider === 'none') {
 		return Promise.resolve({ source: 'deterministic', cases: fallback });
 	}
-	return requestAiJson(aiConfig, systemPrompt, userPrompt, fetchImpl).then((parsed) => {
+	return requestAiJson(aiConfig, systemPrompt, userPrompt, fetchImpl, confirmSend).then((parsed) => {
 		if (!Array.isArray(parsed)) {
-			return { source: 'deterministic', cases: fallback };
+			return { source: 'deterministic', cases: fallback, fallbackReason: 'AI returned no list of cases' };
 		}
 		const valid = parsed.filter(item => (
 			item && typeof item.label === 'string' && typeof item.value === 'string' &&
 			VALID_CATEGORIES.includes(item.category)
-		)).slice(0, 8);
-		return valid.length ? { source: aiConfig.provider, cases: valid } : { source: 'deterministic', cases: fallback };
-	}).catch(() => ({ source: 'deterministic', cases: fallback }));
+		)).slice(0, MAX_SMART_CASES);
+		return valid.length
+			? { source: aiConfig.provider, cases: valid }
+			: { source: 'deterministic', cases: fallback, fallbackReason: 'AI returned no usable cases' };
+	}).catch(err => ({ source: 'deterministic', cases: fallback, fallbackReason: describeAiFailure(err) }));
 }

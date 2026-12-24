@@ -1,5 +1,5 @@
-import { requestAiText } from './ai-provider.js';
-import { sessionLogToBugReport, sessionLogToCypress, sessionLogToPlaywright } from './session-log.js';
+import { describeAiFailure, requestAiText } from './ai-provider.js';
+import { markdownInline, sessionLogToBugReport, sessionLogToCypress, sessionLogToPlaywright } from './session-log.js';
 
 export const HEURISTIC_CATEGORIES = [
 		'Boundaries',
@@ -76,7 +76,8 @@ export function analyzeCoverageGaps(entries) {
 			return { fields: [], summaryMarkdown: lines.join('\n') + '\n' };
 		}
 		fields.forEach((f) => {
-			lines.push(`### ${f.field} (${f.tested.length}/${HEURISTIC_CATEGORIES.length} heuristics covered)`);
+			// Field labels come from the tested page, so they are escaped (SEC-05).
+			lines.push(`### ${markdownInline(f.field)} (${f.tested.length}/${HEURISTIC_CATEGORIES.length} heuristics covered)`);
 			lines.push(`- **Covered:** ${f.tested.length ? f.tested.join(', ') : 'None'}`);
 			lines.push(`- **Missing:** ${f.missing.length ? f.missing.join(', ') : 'All core heuristics covered!'}`);
 			if (f.suggestions.length) {
@@ -102,15 +103,17 @@ export function runCoverageGapCoach(entries, aiConfig, fetchImpl, confirmSend) {
 			analysis,
 			markdown: `${analysis.summaryMarkdown}### AI Coach Recommendations\n\n${aiNotes}\n`
 		}))
-		.catch(() => ({ source: 'deterministic', analysis, markdown: analysis.summaryMarkdown }));
+		.catch(err => ({ source: 'deterministic', analysis, markdown: analysis.summaryMarkdown, fallbackReason: describeAiFailure(err) }));
 }
 
 export function draftBugReportWithCopilot(entries, observation, aiConfig, generatedAt, fetchImpl, confirmSend) {
 	let report = sessionLogToBugReport(entries || [], generatedAt);
 	if (typeof observation === 'string' && observation.trim()) {
+		// A replacer function keeps "$&" and similar in the text literal; the text is escaped like other report fields.
+		const safeObservation = markdownInline(observation.trim());
 		report = report.replace(
 			'- _Describe the observed bug / error here._',
-			`- ${observation.trim()}`
+			() => `- ${safeObservation}`
 		);
 	}
 	if (!aiConfig || !aiConfig.provider || aiConfig.provider === 'none' || !(entries && entries.length)) {
@@ -120,38 +123,75 @@ export function draftBugReportWithCopilot(entries, observation, aiConfig, genera
 		userPrompt = report;
 	return requestAiText(aiConfig, systemPrompt, userPrompt, fetchImpl, confirmSend)
 		.then(refined => ({ source: aiConfig.provider, markdown: refined }))
-		.catch(() => ({ source: 'deterministic', markdown: report }));
+		.catch(err => ({ source: 'deterministic', markdown: report, fallbackReason: describeAiFailure(err) }));
 }
 
-function buildRefinedPlaywright(entries, generatedAt) {
-	const base = sessionLogToPlaywright(entries || [], generatedAt),
-		lines = base.split('\n'),
-		out = [];
+// Form controls have a value; anything else (contenteditable, role=textbox) only has text (BUG-05).
+function isFormControl(field) {
+	return ['input', 'textarea', 'select'].includes(String(field.tag || '').toLowerCase());
+}
+
+function jsLiteral(value) {
+	return JSON.stringify(String(value === undefined || value === null ? '' : value))
+		.replace(/\u2028/g, '\\u2028')
+		.replace(/\u2029/g, '\\u2029');
+}
+
+// Walks the generated test and adds one assertion after each step that targeted a captured field.
+// stepPattern captures the target expression; skipPattern marks steps without a captured field.
+function addAssertions(code, entries, stepPattern, skipPattern, assertionFor) {
+	const out = [];
 	let stepIndex = 0;
-	lines.forEach((line) => {
+	code.split('\n').forEach((line) => {
+		const match = stepPattern.exec(line);
 		out.push(line);
-		if (/^\tawait .+\.fill\(/.test(line)) {
+		if (match) {
 			const entry = entries[stepIndex++],
-				locatorMatch = /^\tawait (.+)\.fill\(/.exec(line),
-				locator = locatorMatch && locatorMatch[1];
-			if (entry && entry.field && locator) {
-				if (entry.field.valid === false) {
-					out.push(`\tawait expect(${locator}).toHaveJSProperty('validity.valid', false);`);
-				} else if (entry.field.valid === true) {
-					out.push(`\tawait expect(${locator}).toHaveValue(${JSON.stringify(entry.value)});`);
-				}
+				assertion = entry && entry.field ? assertionFor(match[1], entry) : '';
+			if (assertion) {
+				out.push(assertion);
 			}
-		} else if (/^\t\/\/ Target field not captured/.test(line)) {
+		} else if (skipPattern.test(line)) {
 			stepIndex++;
 		}
 	});
 	return out.join('\n');
 }
 
+function buildRefinedPlaywright(entries, generatedAt) {
+	return addAssertions(sessionLogToPlaywright(entries, generatedAt), entries, /^\tawait (.+)\.fill\(/, /^\t\/\/ Target field not captured/, (locator, entry) => {
+		const formControl = isFormControl(entry.field);
+		if (entry.field.valid === false && formControl) {
+			return `\texpect(await ${locator}.evaluate(el => el.validity.valid)).toBe(false);`;
+		}
+		if (entry.field.valid === true) {
+			return formControl
+				? `\tawait expect(${locator}).toHaveValue(${jsLiteral(entry.value)});`
+				: `\tawait expect(${locator}).toHaveText(${jsLiteral(entry.value)});`;
+		}
+		return '';
+	});
+}
+
+function buildRefinedCypress(entries, generatedAt) {
+	return addAssertions(sessionLogToCypress(entries, generatedAt), entries, /^\t\t(cy\..+?)\.clear\(\)/, /^\t\t\/\/ Target field not captured/, (target, entry) => {
+		const formControl = isFormControl(entry.field);
+		if (entry.field.valid === false && formControl) {
+			return `\t\t${target}.then($el => expect($el[0].checkValidity()).to.equal(false));`;
+		}
+		if (entry.field.valid === true) {
+			return formControl
+				? `\t\t${target}.should('have.value', ${jsLiteral(entry.value)});`
+				: `\t\t${target}.should('have.text', ${jsLiteral(entry.value)});`;
+		}
+		return '';
+	});
+}
+
 export function refineAutomatedTestWithCopilot(entries, framework, aiConfig, generatedAt, fetchImpl, confirmSend) {
 	const target = framework === 'cypress' ? 'cypress' : 'playwright',
 		deterministic = target === 'cypress'
-			? sessionLogToCypress(entries || [], generatedAt)
+			? buildRefinedCypress(entries || [], generatedAt)
 			: buildRefinedPlaywright(entries || [], generatedAt),
 		systemPrompt = `You are a Principal SDET. Refine this ${target} test into clean, resilient test code using accessible locators (getByRole/getByLabel/getByTestId) and meaningful assertions. Return code only.`,
 		userPrompt = deterministic;
@@ -160,5 +200,5 @@ export function refineAutomatedTestWithCopilot(entries, framework, aiConfig, gen
 	}
 	return requestAiText(aiConfig, systemPrompt, userPrompt, fetchImpl, confirmSend)
 		.then(refined => ({ source: aiConfig.provider, code: refined }))
-		.catch(() => ({ source: 'deterministic', code: deterministic }));
+		.catch(err => ({ source: 'deterministic', code: deterministic, fallbackReason: describeAiFailure(err) }));
 }

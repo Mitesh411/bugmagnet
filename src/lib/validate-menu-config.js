@@ -4,7 +4,38 @@ export const MAX_CONFIG_DEPTH = 6,
 	MAX_CONFIG_ITEMS = 500,
 	MAX_CONFIG_BYTES = 262144,
 	MAX_PACK_NAME_LENGTH = 100,
-	UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+	MAX_CUSTOM_PACKS = 50,
+	MAX_FIELD_TEXT_LENGTH = 300,
+	UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']),
+	// Field keys a page may report for a Smart Edge Cases injection, by type (SEC-04).
+	FIELD_STRING_KEYS = ['tag', 'type', 'name', 'id', 'label', 'placeholder', 'role', 'testId', 'selector', 'pattern', 'validationMessage'],
+	FIELD_NUMBER_KEYS = ['maxLength'],
+	FIELD_BOOLEAN_KEYS = ['valid', 'inShadowDom'];
+
+// Keeps only the known field keys, with the right types and capped lengths,
+// so a page cannot fill the session log or the exports with arbitrary data.
+export function sanitizeLoggedField(field) {
+	if (!isPlainObject(field)) {
+		return null;
+	}
+	const clean = {};
+	FIELD_STRING_KEYS.forEach((key) => {
+		if (typeof field[key] === 'string') {
+			clean[key] = field[key].slice(0, MAX_FIELD_TEXT_LENGTH);
+		}
+	});
+	FIELD_NUMBER_KEYS.forEach((key) => {
+		if (Number.isFinite(field[key])) {
+			clean[key] = field[key];
+		}
+	});
+	FIELD_BOOLEAN_KEYS.forEach((key) => {
+		if (typeof field[key] === 'boolean' || field[key] === null) {
+			clean[key] = field[key];
+		}
+	});
+	return Object.keys(clean).length ? clean : null;
+}
 
 function isPlainObject(value) {
 	return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -129,7 +160,12 @@ export function handleSaveCustomPackMessage(message, sender, sendResponse, brows
 		}
 		Promise.resolve(browserInterface.getOptionsAsync())
 			.then((opts) => {
-				const existing = (opts && Array.isArray(opts.additionalMenus)) ? opts.additionalMenus.slice() : [];
+				// Saving the same Smart pack again replaces it instead of adding a duplicate.
+				const existing = ((opts && Array.isArray(opts.additionalMenus)) ? opts.additionalMenus : [])
+					.filter(menu => !(menu && menu.source === 'Smart Field Pack' && menu.name === name));
+				if (existing.length >= MAX_CUSTOM_PACKS) {
+					throw new Error(`You already have ${MAX_CUSTOM_PACKS} custom menus. Remove one in Options before saving another.`);
+				}
 				existing.push({ name: name, source: 'Smart Field Pack', config: checked.sanitized });
 				return browserInterface.saveOptions(Object.assign({}, opts, { additionalMenus: existing }));
 			})
@@ -157,7 +193,7 @@ export function handleRecordSmartInjectionMessage(message, sender, sendResponse,
 			frameUrl = sender.url || '',
 			menu = typeof message.menu === 'string' ? message.menu.slice(0, 200) : 'Smart Edge Cases',
 			value = typeof message.value === 'string' ? message.value : '',
-			field = (message.field && typeof message.field === 'object') ? message.field : null;
+			field = sanitizeLoggedField(message.field);
 		Promise.resolve(sessionLog.record({
 			menu,
 			pageUrl,

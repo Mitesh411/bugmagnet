@@ -187,7 +187,11 @@
 				<input type="text" role="session-log-observation" placeholder="Optional observed bug / actual result..." />
 				<div>
 					<button role="session-log-copilot-bug">Copilot: Draft Bug Report</button>
-					<button role="session-log-copilot-test">Copilot: Refine Playwright Test</button>
+					<button role="session-log-copilot-test">Copilot: Refine Test</button>
+					<select role="session-log-copilot-framework" aria-label="Test framework">
+						<option value="playwright">Playwright</option>
+						<option value="cypress">Cypress</option>
+					</select>
 					<button role="session-log-copilot-gaps">Copilot: Coverage Gap Coach</button>
 					<button role="session-log-copilot-copy">Copy Output</button>
 				</div>
