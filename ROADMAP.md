@@ -15,7 +15,7 @@ The full product roadmap (`bugmagnet_ai_product_roadmap.md`) is not stored in th
 | ~~**Functional, UI & Dataset Bugs** (Row 7 baseline)~~ ✅ | Complete | Empty-string injection, `options.html` CSS, hardened `addLink`, and `config.json` dataset fixes, all regression-tested (`datasets-spec.js`). |
 | ~~**Committed Private Signing Key & Artifacts**~~ ✅ | Complete | Key and build artifacts removed from the repository and Git history; `.gitignore` covers `*.pem`, `*.crx`, `*.zip`. |
 | ~~**P0.5 (subset) — Cross-Platform Build & Version Sync**~~ ✅ | Complete | Node build scripts in `scripts/`, version single-sourced at `4.1.0`, static HTML Testem runner. |
-| **P0.4 — Firefox manifest parity** | Open | Includes `CFG-01` (`browser_specific_settings.gecko`, background script fallback). |
+| ~~**P0.4 — Firefox manifest parity**~~ ✅ | Complete | `CFG-01`: `template/manifest.json` declares `browser_specific_settings.gecko` (add-on ID `bugmagnet@bugmagnet.org`, `strict_min_version` 128.0, `data_collection_permissions: none`) and `background.scripts` next to `service_worker`, so one bundle runs as a Chrome service worker and a Firefox background script. `scripts/pack-assets.mjs` fails the build if the two background keys diverge or the gecko ID is missing. The `[::1]` loopback permission and portless origins were fixed in P0.3. Tested in `test/firefox-manifest-spec.js`. |
 | **P0.5 (rest) — CI/CD and end-to-end tests** | Open | No CI pipeline or Playwright MV3 end-to-end tests yet. |
 
 ## P1 — Datasets, generators and session evidence

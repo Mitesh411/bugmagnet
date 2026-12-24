@@ -24,7 +24,7 @@ Bug Magnet is a Manifest V3 browser extension (Chrome and Firefox, version in `p
 - `src/main/` — bundle entry points: service worker (`extension.js`), options page (`options.js`), and on-demand page scripts (`inject-value.js`, `paste.js`, `smart-edge-cases.js`).
 - `src/lib/` — unit-tested modules. Browser APIs go through `chrome-browser-interface.js`; menu orchestration is `context-menu.js`; remote and AI response reading is `bounded-response.js`; AI settings and origin patterns are in `ai-provider.js`, and the Options AI form is `init-ai-settings-widget.js`. The `regex` generator lives in `regex-generator.js`; Smart picker placement is `picker-geometry.js`.
 - `template/` — `manifest.json`, `options.html` and the built-in datasets (`config.json`, `ai-redteam-config.json`).
-- `test/` — one spec file per module, plus `p0-3-storage-remote-spec.js` for the storage and remote-config hardening and `p1-p2-roadmap-fixes-spec.js` for the P1.3, P1.5, P2.1, P2.2 and P2.4 fixes.
+- `test/` — one spec file per module, plus `p0-3-storage-remote-spec.js` for the storage and remote-config hardening, `firefox-manifest-spec.js` for Firefox manifest parity, and `p1-p2-roadmap-fixes-spec.js` for the P1.3, P1.5, P2.1, P2.2 and P2.4 fixes.
 
 ## Rules for changes
 
@@ -35,6 +35,11 @@ Bug Magnet is a Manifest V3 browser extension (Chrome and Firefox, version in `p
 ### Permissions and origins
 - Build host permission patterns with `toOriginPattern(url)` from `ai-provider.js`. Patterns must not contain a port: Firefox rejects them.
 - Any host that code accepts as allowed (for example the loopback hosts in `isLoopbackUrl`) must also be declared in `optional_host_permissions` in `template/manifest.json`.
+
+### Manifest (Chrome and Firefox)
+- `template/manifest.json` serves both browsers. Keep `background.scripts` equal to `[background.service_worker]`; `scripts/pack-assets.mjs` fails the build otherwise.
+- The background bundle must stay free of top-level `import`/`export` and of APIs only one browser has, because Firefox runs it as a background script, not a service worker.
+- Do not change `browser_specific_settings.gecko.id`: Firefox ties installs and updates to it. Raise `strict_min_version` only with a reason, and keep `data_collection_permissions` at `none` while the extension has no telemetry.
 - Do not add required permissions or host permissions without asking the maintainer.
 
 ### Storage

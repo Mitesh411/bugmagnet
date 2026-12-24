@@ -7,7 +7,17 @@
 	"optional_host_permissions": ["http://localhost/*", "http://127.0.0.1/*", "http://[::1]/*", "https://*/*"],
 	"background": {
 		"service_worker": "extension.js",
+		"scripts": ["extension.js"],
 		"type": "module"
+	},
+	"browser_specific_settings": {
+		"gecko": {
+			"id": "bugmagnet@bugmagnet.org",
+			"strict_min_version": "128.0",
+			"data_collection_permissions": {
+				"required": ["none"]
+			}
+		}
 	},
 	"manifest_version": 3,
 	"icons": {

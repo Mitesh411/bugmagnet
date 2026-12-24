@@ -64,6 +64,7 @@ Non-DOM dynamic generators resolve once in the service worker so the injected va
 - **Required permissions (`template/manifest.json` — 4 total):** `contextMenus`, `storage`, `activeTab`, `scripting`.
 - **Optional permissions (2):** `clipboardWrite`, `clipboardRead` (requested only when enabling Copy or Simulate Pasting modes).
 - **Optional host permissions (4):** `http://localhost/*`, `http://127.0.0.1/*`, `http://[::1]/*`, `https://*/*` (requested dynamically per origin only when loading remote JSON configs or saving a local/BYOK AI endpoint). Requested patterns never include a port (for example `http://localhost:11434/v1` requests `http://localhost/*`), because Firefox rejects port-qualified match patterns.
+- **One manifest for Chrome and Firefox:** `background` declares both `service_worker` (Chrome) and `scripts` (Firefox) for the same `extension.js` bundle, and `browser_specific_settings.gecko` sets the Firefox add-on ID (`bugmagnet@bugmagnet.org`), the minimum version (Firefox 128, the first with `optional_host_permissions`) and `data_collection_permissions: none`. Chrome ignores the Firefox-only keys, and an unpacked load may list them as warnings.
 - **Local-only storage by default:** Session Log entries, operational mode, custom menu configs, and optional AI settings remain in browser extension storage.
 
 ---
@@ -105,7 +106,7 @@ Install the published release from the [Chrome Web Store](https://chrome.google.
 | `options.js` | IIFE | **39.87 KB** | Extension Options page (configs, Session Log, Copilot, AI settings) |
 | `extension.js` | ESM | **61.60 KB** | MV3 service worker (inlines `config.json` + `ai-redteam-config.json`) |
 
-`scripts/pack-assets.mjs` injects `package.json`'s single-source version (`4.1.0`) into `pack/manifest.json` and copies only runtime static assets (`options.html`, `magnet.png`, `magnet-16.png`)—avoiding ~27 KB of duplicate raw JSON files in `pack/`.
+`scripts/pack-assets.mjs` injects `package.json`'s single-source version (`4.1.0`) into `pack/manifest.json`, stops the build if `background.scripts` and `background.service_worker` name different bundles or the gecko ID is missing, and copies only runtime static assets (`options.html`, `magnet.png`, `magnet-16.png`)—avoiding ~27 KB of duplicate raw JSON files in `pack/`.
 
 ### Repository Layout
 
@@ -114,7 +115,7 @@ bugmagnet/
 ├── scripts/                                  # Cross-platform Node.js build & test scripts
 │   ├── build-extension.mjs                   # esbuild production bundler (ESM service worker + minified IIFE page/options scripts)
 │   ├── build-tests.mjs                       # esbuild Jasmine spec bundler + testem/compiled/index.js generator
-│   └── pack-assets.mjs                       # Copies runtime static assets to pack/ and injects package.json version into manifest.json
+│   └── pack-assets.mjs                       # Copies runtime static assets to pack/, injects package.json version and checks Chrome/Firefox manifest keys
 ├── src/
 │   ├── main/                                 # Bundled extension entry points
 │   │   ├── extension.js                      # MV3 service worker (hydrate/init lifecycle, saveCustomPack, recordSmartInjection)
@@ -150,7 +151,7 @@ bugmagnet/
 │       ├── trigger-events.js                 # Frame-realm composed InputEvent & Event dispatcher
 │       └── validate-menu-config.js           # Menu config schema/DoS validator + authenticated saveCustomPack & recordSmartInjection handlers
 ├── template/
-│   ├── manifest.json                         # Manifest V3 extension manifest (v4.1.0, optional_permissions + optional_host_permissions)
+│   ├── manifest.json                         # Manifest V3 manifest for Chrome and Firefox (v4.1.0, gecko settings, service_worker + scripts background, optional permissions)
 │   ├── options.html                          # Extension Options UI
 │   ├── config.json                           # Built-in standard exploratory dataset (347 items / 75 submenus / 17 categories)
 │   ├── ai-redteam-config.json                # Built-in AI / LLM Red-Teaming dataset (32 items / 9 submenus / 8 categories)
@@ -159,12 +160,13 @@ bugmagnet/
 ├── extras/                                   # Optional standalone custom menu JSON files
 │   ├── paypal-cards.json
 │   └── stripe-cards.json
-├── test/                                     # Jasmine 7 specs (15 spec files, 244 specs × 2 browsers = 488 checks)
+├── test/                                     # Jasmine 7 specs (16 spec files, 248 specs × 2 browsers = 496 checks)
 │   ├── utils/fake-chrome-api.js
 │   ├── chrome-browser-interface-spec.js
 │   ├── chrome-menu-builder-spec.js
 │   ├── context-menu-spec.js
 │   ├── datasets-spec.js
+│   ├── firefox-manifest-spec.js
 │   ├── get-request-value-spec.js
 │   ├── init-config-widget-spec.js
 │   ├── inject-value-to-active-element-spec.js
@@ -236,8 +238,8 @@ If Chromium/Firefox are not installed locally, use the Docker sandbox (`make ini
 An independent end-to-end code review, security audit, and roadmap verification (December 14, 2026) is tracked in [CODE_REVIEW_AUDIT_REPORT.md](CODE_REVIEW_AUDIT_REPORT.md):
 - **Verified Baseline:** **8.1 / 10** overall health, **0 Critical blockers** (`SEC-01` Git history scrub completed), **0 `npm audit` advisories**, **0 ESLint errors**, and **350 / 350 passing unit checks** across Headless Chrome and Headless Firefox.
 - **Resolved since the audit (P0.3):** injected `chrome.runtime.lastError` handling and callback-safe Chrome API calls (`CQ-01`), portless origin match patterns with `lastError` checks and the declared `http://[::1]/*` loopback permission (`BUG-02`), Options page save-then-render, file-dialog cancel, status timer and layout fixes (`BUG-07`), and streamed response size caps (`SEC-06`, streaming part). See [ROADMAP.md](ROADMAP.md).
-- **Resolved since the audit (P1.3, P1.5, P2.1, P2.2, P2.4):** regex generator rewrite (`BUG-08`) and Copy/Paste `fieldBoundary`; session log exports and writes (`BUG-04`, `BUG-06`, `BUG-09`, iframe steps); fail-closed remote AI confirmation everywhere (`SEC-02`) and no silent key persistence (`SEC-03`); Smart picker deduplication, case priority, field sanitizing and placement (`BUG-01`, `BUG-03`, `SEC-04`, `BUG-10`); Copilot assertions, escaping and fallback reasons (`BUG-05`, `SEC-05`, `CQ-04`); AI settings widget tested (`CQ-03`). The suite now runs **488 / 488** checks across Headless Chrome and Headless Firefox.
-- **Remaining High Pre-Release Items:** Firefox MV3 `browser_specific_settings.gecko` manifest parity (`CFG-01`).
+- **Resolved since the audit (P0.4, P1.3, P1.5, P2.1, P2.2, P2.4):** regex generator rewrite (`BUG-08`) and Copy/Paste `fieldBoundary`; session log exports and writes (`BUG-04`, `BUG-06`, `BUG-09`, iframe steps); fail-closed remote AI confirmation everywhere (`SEC-02`) and no silent key persistence (`SEC-03`); Smart picker deduplication, case priority, field sanitizing and placement (`BUG-01`, `BUG-03`, `SEC-04`, `BUG-10`); Copilot assertions, escaping and fallback reasons (`BUG-05`, `SEC-05`, `CQ-04`); AI settings widget tested (`CQ-03`). Firefox manifest parity (`CFG-01`): `browser_specific_settings.gecko` and a `background.scripts` fallback. The suite now runs **496 / 496** checks across Headless Chrome and Headless Firefox.
+- **Remaining High Pre-Release Items:** none from the audit. Before the first AMO submission, confirm the gecko add-on ID matches any existing Bug Magnet listing, and run `web-ext lint` on `pack/`.
 
 ---
 
