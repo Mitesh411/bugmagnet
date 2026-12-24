@@ -1,4 +1,4 @@
-import { ChromeBrowserInterface } from '../lib/chrome-browser-interface.js';
+import { ChromeBrowserInterface, callChromeApi } from '../lib/chrome-browser-interface.js';
 import { initConfigWidget } from '../lib/init-config-widget.js';
 import { initSessionLogWidget } from '../lib/init-session-log-widget.js';
 import { SessionLog } from '../lib/session-log.js';
@@ -25,9 +25,9 @@ const download = function (fileName, mimeType, text) {
 		if (!originPattern || !chrome.permissions || typeof chrome.permissions.request !== 'function') {
 			return Promise.resolve(true);
 		}
-		return new Promise((resolve) => {
-			chrome.permissions.request({ origins: [originPattern] }, granted => resolve(!!granted));
-		});
+		return callChromeApi(chrome, chrome.permissions, 'request', [{ origins: [originPattern] }])
+			.then(granted => !!granted)
+			.catch(() => false);
 	},
 	initAiSettings = function (container, localStorage, sessionStorage) {
 		if (!container) {

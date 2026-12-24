@@ -9,11 +9,14 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 		hiddenCategories = [],
 		additionalMenus = [],
 		aiRedTeamCheckbox,
-		categoryPackList;
+		categoryPackList,
+		statusTimer;
 	const showErrorMsg = function (text) {
 			const statusElement = domElement.querySelector('[role=status]');
-			statusElement.textContent = text;
-			setTimeout(() => {
+			statusElement.textContent = (text instanceof Error && text.name === 'Error') ? text.message : String(text);
+			// Restart the timer so the latest message stays visible for the full 1.5s.
+			clearTimeout(statusTimer);
+			statusTimer = setTimeout(() => {
 				statusElement.textContent = '';
 			}, 1500);
 		},
@@ -39,9 +42,10 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 			link.textContent = url.replace(/.*\//g, '');
 			parentElement.appendChild(link);
 		},
-		saveOptions = function () {
+		// Rejects when storage fails, so callers can keep the UI unchanged.
+		persistOptions = function (menus) {
 			const options = {
-				additionalMenus: additionalMenus,
+				additionalMenus: menus,
 				skipStandard: skipStandard
 			};
 			if (aiRedTeamCheckbox) {
@@ -50,8 +54,17 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 			if (categoryPackList && Array.isArray(standardCategories) && standardCategories.length) {
 				options.hiddenCategories = hiddenCategories.slice();
 			}
-			return Promise.resolve(browserInterface.saveOptions(options))
-				.catch((e) => showErrorMsg((e && e.message) || String(e)));
+			return Promise.resolve(browserInterface.saveOptions(options));
+		},
+		saveOptions = function () {
+			return persistOptions(additionalMenus).catch(showErrorMsg);
+		},
+		// Custom menu list changes are applied to the UI only after they are saved.
+		commitMenus = function (nextMenus) {
+			return persistOptions(nextMenus).then(() => {
+				additionalMenus = nextMenus;
+				rebuildMenu();
+			});
 		},
 		renderCategoryPacks = function () {
 			if (!categoryPackList || !Array.isArray(standardCategories) || !standardCategories.length) {
@@ -100,13 +113,13 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 							refreshButton.addEventListener('click', () => {
 								fetchRemoteWithPermission(configItem.source)
 									.then((result) => {
-										const checked = validateMenuConfig(JSON.parse(result));
+										const checked = validateMenuConfig(JSON.parse(result)),
+											nextMenus = additionalMenus.slice();
 										if (!checked.valid) {
 											throw new Error(checked.error);
 										}
-										additionalMenus[index] = Object.assign({}, configItem, { config: checked.sanitized });
-										rebuildMenu();
-										return saveOptions();
+										nextMenus[index] = Object.assign({}, configItem, { config: checked.sanitized });
+										return commitMenus(nextMenus);
 									}).catch(showErrorMsg);
 							});
 						} else {
@@ -115,9 +128,7 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 					}
 
 					clone.querySelector('[role=remove]').addEventListener('click', () => {
-						additionalMenus.splice(index, 1);
-						rebuildMenu();
-						saveOptions();
+						commitMenus(additionalMenus.filter((item, i) => i !== index)).catch(showErrorMsg);
 					});
 				});
 				domElement.querySelector('[role=no-custom]').style.display = 'none';
@@ -141,10 +152,8 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 			if (!checked.valid) {
 				throw new Error(checked.error);
 			}
-			additionalMenus.push(Object.assign({}, props, {config: checked.sanitized}));
-			showMainScreen();
-			rebuildMenu();
-			return saveOptions();
+			return commitMenus(additionalMenus.concat([Object.assign({}, props, {config: checked.sanitized})]))
+				.then(showMainScreen);
 		},
 		restoreOptions = function () {
 			return browserInterface.getOptionsAsync().then((opts) => {
@@ -196,16 +205,19 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 			categoryPackList = domElement.querySelector('[role=category-pack-list]');
 			domElement.querySelector('[role=file-selector]').addEventListener('change', function () {
 				const element = this,
-					fileInfo = this.files[0],
-					fileName = fileInfo.name,
+					fileInfo = this.files && this.files[0],
 					submenuName = submenuField.value && submenuField.value.trim();
+				if (!fileInfo) {
+					// The file dialog was cancelled.
+					return;
+				}
 				if (!submenuName) {
 					showErrorMsg('Please provide submenu name!');
 					submenuField.value = '';
 				} else {
-					browserInterface.readFile(fileInfo).then(result => {
-						addSubMenu(result, {name: submenuName, source: fileName});
-					}).catch(showErrorMsg);
+					browserInterface.readFile(fileInfo)
+						.then(result => addSubMenu(result, {name: submenuName, source: fileInfo.name}))
+						.catch(showErrorMsg);
 				}
 				element.value = '';
 			});
@@ -220,7 +232,7 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 					return showErrorMsg('Please provide the configuration');
 				}
 				try {
-					addSubMenu(customConfigText, {name: submenuName});
+					addSubMenu(customConfigText, {name: submenuName}).catch(showErrorMsg);
 				} catch (e) {
 					showErrorMsg(e);
 				}
@@ -238,8 +250,8 @@ export function initConfigWidget(domElement, browserInterface, standardCategorie
 					return showErrorMsg('Remote URL must use https:// (or http://localhost)');
 				} else {
 					fetchRemoteWithPermission(url)
-						.then(result => {
-							addSubMenu(result, {name: submenuName, source: url, remote: true});
+						.then(result => addSubMenu(result, {name: submenuName, source: url, remote: true}))
+						.then(() => {
 							submenuField.value = '';
 							urlField.value = '';
 						}).catch(showErrorMsg);

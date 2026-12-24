@@ -178,15 +178,16 @@ describe('initConfigWidget', () => {
 		it('shows the custom section after the first element is loaded', async () => {
 			submenuName.value = 'abc';
 			browserInterface.readFile.and.returnValue(Promise.resolve(JSON.stringify({a: 'b'})));
-			let callbackExecuted = false;
 			browserInterface.saveOptions.and.callFake(() => {
-				expect(sectionWithoutCustom.style.display).toBe('none');
-				expect(sectionForCustom.style.display).not.toBe('none');
-				callbackExecuted = true;
+				// The list only changes after the save succeeds (BUG-07).
+				expect(sectionForCustom.style.display).toBe('none');
+				return Promise.resolve();
 			});
 			loadFile({name: 'filename.json'});
 			await new Promise(resolve => setTimeout(resolve, 50));
-			expect(callbackExecuted).toBe(true);
+			expect(browserInterface.saveOptions).toHaveBeenCalled();
+			expect(sectionWithoutCustom.style.display).toBe('none');
+			expect(sectionForCustom.style.display).not.toBe('none');
 		});
 
 	});
@@ -215,8 +216,9 @@ describe('initConfigWidget', () => {
 			expect(configList.children.item(2).querySelector('[role="name"]').innerHTML).toEqual('third');
 			expect(configList.children.item(2).querySelector('[role="source"]').innerHTML).toEqual('th.json');
 		});
-		it('sets up the remove button for each custom config to remove the related item', () => {
+		it('sets up the remove button for each custom config to remove the related item', async () => {
 			clickOn(configList.children.item(1).querySelector('button'));
+			await new Promise(resolve => setTimeout(resolve, 10));
 			expect(configList.children.length).toEqual(2);
 			expect(configList.children.item(0).querySelector('[role="name"]').innerHTML).toEqual('first');
 			expect(configList.children.item(1).querySelector('[role="name"]').innerHTML).toEqual('third');
@@ -265,21 +267,16 @@ describe('initConfigWidget', () => {
 			});
 			it('adds a menu when the file load resolves with a JSON content', async () => {
 				submenuName.value = 'abc';
-				let callbackExecuted = false;
-				browserInterface.saveOptions.and.callFake(options => {
-					expect(configList.children.length).toEqual(2);
-					expect(configList.children.item(1).querySelector('[role="name"]').innerHTML).toEqual('abc');
-					expect(configList.children.item(1).querySelector('[role="source"]').innerHTML).toEqual('');
-
-					expect(options.additionalMenus).toEqual([
-						{name: 'first', source: 'fi.json'},
-						{name: 'abc', config: {a: 'b'}}
-					]);
-					callbackExecuted = true;
-				});
+				browserInterface.saveOptions.and.returnValue(Promise.resolve());
 				loadCustomConfig('{"a": "b"}');
 				await new Promise(resolve => setTimeout(resolve, 50));
-				expect(callbackExecuted).toBe(true);
+				expect(browserInterface.saveOptions.calls.mostRecent().args[0].additionalMenus).toEqual([
+					{name: 'first', source: 'fi.json'},
+					{name: 'abc', config: {a: 'b'}}
+				]);
+				expect(configList.children.length).toEqual(2);
+				expect(configList.children.item(1).querySelector('[role="name"]').innerHTML).toEqual('abc');
+				expect(configList.children.item(1).querySelector('[role="source"]').innerHTML).toEqual('');
 			});
 
 		});
@@ -311,20 +308,16 @@ describe('initConfigWidget', () => {
 			it('adds a menu when the file load resolves with a JSON content', async () => {
 				submenuName.value = 'abc';
 				browserInterface.getRemoteFile.and.returnValue(Promise.resolve(JSON.stringify({a: 'b'})));
-				let callbackExecuted = false;
-				browserInterface.saveOptions.and.callFake(options => {
-					expect(configList.children.length).toEqual(2);
-					expect(configList.children.item(1).querySelector('[role="name"]').innerHTML).toEqual('abc');
-					expect(configList.children.item(1).querySelector('[role="source"]').innerHTML).toEqual('<a href="https://a/b.json" target="_blank" rel="noopener noreferrer">b.json</a>');
-					expect(options.additionalMenus).toEqual([
-						{name: 'first', source: 'fi.json'},
-						{name: 'abc', remote: true, source: 'https://a/b.json', config: {a: 'b'}}
-					]);
-					callbackExecuted = true;
-				});
+				browserInterface.saveOptions.and.returnValue(Promise.resolve());
 				tryLoadingUrl('https://a/b.json');
 				await new Promise(resolve => setTimeout(resolve, 50));
-				expect(callbackExecuted).toBe(true);
+				expect(browserInterface.saveOptions.calls.mostRecent().args[0].additionalMenus).toEqual([
+					{name: 'first', source: 'fi.json'},
+					{name: 'abc', remote: true, source: 'https://a/b.json', config: {a: 'b'}}
+				]);
+				expect(configList.children.length).toEqual(2);
+				expect(configList.children.item(1).querySelector('[role="name"]').innerHTML).toEqual('abc');
+				expect(configList.children.item(1).querySelector('[role="source"]').innerHTML).toEqual('<a href="https://a/b.json" target="_blank" rel="noopener noreferrer">b.json</a>');
 			});
 			it('rejects non-https remote URLs (including javascript: and remote http://) while allowing http://localhost', () => {
 				submenuName.value = 'abc';
@@ -372,22 +365,16 @@ describe('initConfigWidget', () => {
 			it('adds a menu when the file load resolves with a JSON content', async () => {
 				submenuName.value = 'abc';
 				browserInterface.readFile.and.returnValue(Promise.resolve(JSON.stringify({a: 'b'})));
-				let callbackExecuted = false;
-				browserInterface.saveOptions.and.callFake(options => {
-
-					expect(configList.children.length).toEqual(2);
-					expect(configList.children.item(1).querySelector('[role="name"]').innerHTML).toEqual('abc');
-					expect(configList.children.item(1).querySelector('[role="source"]').innerHTML).toEqual('filename.json');
-
-					expect(options.additionalMenus).toEqual([
-						{name: 'first', source: 'fi.json'},
-						{name: 'abc', source: 'filename.json', config: {a: 'b'}}
-					]);
-					callbackExecuted = true;
-				});
+				browserInterface.saveOptions.and.returnValue(Promise.resolve());
 				loadFile({name: 'filename.json'});
 				await new Promise(resolve => setTimeout(resolve, 50));
-				expect(callbackExecuted).toBe(true);
+				expect(browserInterface.saveOptions.calls.mostRecent().args[0].additionalMenus).toEqual([
+					{name: 'first', source: 'fi.json'},
+					{name: 'abc', source: 'filename.json', config: {a: 'b'}}
+				]);
+				expect(configList.children.length).toEqual(2);
+				expect(configList.children.item(1).querySelector('[role="name"]').innerHTML).toEqual('abc');
+				expect(configList.children.item(1).querySelector('[role="source"]').innerHTML).toEqual('filename.json');
 			});
 		});
 	});

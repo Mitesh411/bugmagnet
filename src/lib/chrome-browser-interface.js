@@ -1,24 +1,35 @@
-import { isLoopbackUrl, loadAiConfig } from './ai-provider.js';
+import { isLoopbackUrl, loadAiConfig, toOriginPattern } from './ai-provider.js';
+import { readBoundedText } from './bounded-response.js';
 
 export const OPERATIONAL_MODE_KEY = 'operationalMode',
 	REMOTE_FETCH_TIMEOUT_MS = 15000,
 	MAX_REMOTE_CONFIG_BYTES = 262144;
 
-function storageCall(area, method, arg) {
+// Calls a chrome.* API that may take a callback (older Firefox bindings) or return a
+// Promise (MV3), reading lastError from the injected `chromeApi`, never the global.
+export function callChromeApi(chromeApi, target, method, args) {
 	return new Promise((resolve, reject) => {
+		let settled = false;
+		const settle = (fn, value) => {
+			if (!settled) {
+				settled = true;
+				fn(value);
+			}
+		};
 		try {
-			const maybePromise = area[method](arg, (result) => {
-				if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.lastError) {
-					reject(new Error(chrome.runtime.lastError.message));
+			const maybePromise = target[method](...(args || []), (result) => {
+				const lastError = chromeApi && chromeApi.runtime && chromeApi.runtime.lastError;
+				if (lastError) {
+					settle(reject, new Error(lastError.message || String(lastError)));
 				} else {
-					resolve(result);
+					settle(resolve, result);
 				}
 			});
 			if (maybePromise && typeof maybePromise.then === 'function') {
-				maybePromise.then(resolve, reject);
+				maybePromise.then(value => settle(resolve, value), err => settle(reject, err));
 			}
 		} catch (e) {
-			reject(e);
+			settle(reject, e);
 		}
 	});
 }
@@ -26,12 +37,19 @@ function storageCall(area, method, arg) {
 export function ChromeBrowserInterface(chrome) {
 	const instance = this,
 		hasLocal = !!(chrome.storage && chrome.storage.local),
+		storageCall = (area, method, arg) => callChromeApi(chrome, area, method, [arg]),
 		resolveTargetTab = function (tabId) {
 			if (typeof tabId === 'number') {
 				return Promise.resolve(tabId);
 			}
-			return chrome.tabs.query({ active: true, currentWindow: true })
+			return callChromeApi(chrome, chrome.tabs, 'query', [{ active: true, currentWindow: true }])
 				.then(tabs => (tabs && tabs[0] ? tabs[0].id : null));
+		},
+		requestPermissionSet = function (request) {
+			if (!chrome.permissions || typeof chrome.permissions.request !== 'function') {
+				return Promise.resolve(true);
+			}
+			return callChromeApi(chrome, chrome.permissions, 'request', [request]).then(granted => !!granted);
 		};
 	// Store large custom menu configs in storage.local (10 MB+) to avoid storage.sync's
 	// 8 KB per-item quota cliff, while keeping lightweight flags in storage.sync.
@@ -124,18 +142,7 @@ export function ChromeBrowserInterface(chrome) {
 				if (!response.ok) {
 					throw new Error('Network error reading the remote URL');
 				}
-				const contentLength = response.headers && typeof response.headers.get === 'function'
-					? Number(response.headers.get('content-length'))
-					: NaN;
-				if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-					throw new Error(`Remote configuration exceeds ${maxBytes} byte limit`);
-				}
-				return response.text();
-			}).then((text) => {
-				if (text.length > maxBytes) {
-					throw new Error(`Remote configuration exceeds ${maxBytes} byte limit`);
-				}
-				return text;
+				return readBoundedText(response, maxBytes, 'Remote configuration');
 			}).finally(() => {
 				if (timer) {
 					clearTimeout(timer);
@@ -177,43 +184,33 @@ export function ChromeBrowserInterface(chrome) {
 	};
 
 	instance.requestPermissions = function (permissionsArray) {
-		return new Promise((resolve, reject) => {
-			try {
-				chrome.permissions.request({permissions: permissionsArray}, (granted) => {
-					if (granted) {
-						resolve();
-					} else {
-						reject();
-					}
-				});
-			} catch (e) {
-				console.log(e);
-				reject(e);
+		return requestPermissionSet({ permissions: permissionsArray }).then((granted) => {
+			if (!granted) {
+				throw new Error('Permission denied');
 			}
 		});
 	};
 	instance.requestOriginPermission = function (url) {
-		return new Promise((resolve, reject) => {
-			try {
-				const originPattern = `${new URL(url).origin}/*`;
-				if (!chrome.permissions || typeof chrome.permissions.request !== 'function') {
-					resolve();
-					return;
-				}
-				chrome.permissions.request({ origins: [originPattern] }, (granted) => {
-					if (granted) {
-						resolve();
-					} else {
-						reject(new Error('Host permission denied for remote URL'));
-					}
-				});
-			} catch (e) {
-				reject(e);
+		let originPattern;
+		try {
+			originPattern = toOriginPattern(url);
+		} catch (e) {
+			return Promise.reject(new Error('Invalid remote URL'));
+		}
+		return requestPermissionSet({ origins: [originPattern] }).then((granted) => {
+			if (!granted) {
+				throw new Error('Host permission denied for remote URL');
 			}
 		});
 	};
+	// Never rejects: failing to drop an optional permission must not break mode switching.
 	instance.removePermissions = function (permissionsArray) {
-		return new Promise((resolve) => chrome.permissions.remove({permissions: permissionsArray}, resolve));
+		if (!chrome.permissions || typeof chrome.permissions.remove !== 'function') {
+			return Promise.resolve(false);
+		}
+		return callChromeApi(chrome, chrome.permissions, 'remove', [{ permissions: permissionsArray }])
+			.then(removed => !!removed)
+			.catch(() => false);
 	};
 	instance.copyToClipboard = function (text, tabId, frameId) {
 		return resolveTargetTab(tabId).then((resolvedTabId) => {

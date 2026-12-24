@@ -1,3 +1,5 @@
+import { readBoundedText } from './bounded-response.js';
+
 // Opt-in, privacy-first AI provider abstraction.
 // Defaults to 'none' (100% offline deterministic mode).
 export const AI_CONFIG_KEY = 'aiConfig',
@@ -27,6 +29,13 @@ export function isLoopbackUrl(url) {
 	}
 }
 
+// Host permission match patterns may not contain a port (Firefox rejects them, and Chrome
+// ignores the port anyway), so http://localhost:11434/v1 becomes http://localhost/*.
+export function toOriginPattern(url) {
+	const parsed = new URL(String(url).trim());
+	return `${parsed.protocol}//${parsed.hostname}/*`;
+}
+
 export function validateAiEndpoint(provider, endpoint) {
 	if (!provider || provider === 'none' || provider === 'chrome') {
 		return { valid: true };
@@ -43,7 +52,7 @@ export function validateAiEndpoint(provider, endpoint) {
 		if (parsed.protocol === 'http:' && !loopback) {
 			return { valid: false, error: 'Remote AI endpoints must use https:// to protect credentials and data' };
 		}
-		return { valid: true, origin: `${parsed.origin}/*`, loopback: loopback };
+		return { valid: true, origin: toOriginPattern(endpoint), loopback: loopback };
 	} catch (e) {
 		return { valid: false, error: 'Invalid AI endpoint URL' };
 	}
@@ -133,21 +142,10 @@ function callChromeBuiltInAi(systemPrompt, userPrompt) {
 }
 
 function readBoundedResponseText(response, maxBytes) {
-	const contentLength = response.headers && typeof response.headers.get === 'function'
-		? Number(response.headers.get('content-length'))
-		: NaN;
-	if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-		return Promise.reject(new Error(`AI response exceeds ${maxBytes} byte limit`));
+	if (typeof response.text !== 'function' && !(response.body && typeof response.body.getReader === 'function')) {
+		return response.json();
 	}
-	if (typeof response.text === 'function') {
-		return response.text().then((text) => {
-			if (text.length > maxBytes) {
-				throw new Error(`AI response exceeds ${maxBytes} byte limit`);
-			}
-			return JSON.parse(text);
-		});
-	}
-	return response.json();
+	return readBoundedText(response, maxBytes, 'AI response').then(text => JSON.parse(text));
 }
 
 function callOpenAiCompatible(config, systemPrompt, userPrompt, fetchImpl) {
